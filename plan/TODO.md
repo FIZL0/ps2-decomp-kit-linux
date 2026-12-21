@@ -89,6 +89,7 @@ half-ported ones, and it is the first time the port is worth running.
 ### Follow-ups
 
 - [ ] **F7** (follow-up, normal) Quaternion slerp and quaternion-from-matrix for bone animation in game_sim::math, in the game's own op order (shortest-path flip, small-angle cutoff, its acos/sin from F4); F5 left them out rather than guess. Check: an oracle test in crates/game-sim/tests/math.rs over 10,000 inputs against the assembled sequence. | files: crates/game-sim/src/math.rs, crates/game-sim/tests/math.rs | after: F4, F5
+- [ ] **T1** (follow-up, low) Run the check B1 (displays outlive their owner: a weston --socket=kit-display-<pid> (and its Xwayland, plus the browser crashpad handlers on that DISPLAY) keeps running after process <pid> exits; on rycs 12…) skipped: a gate run with [display] private on rycs: no kit-display weston survives a killed run and the old 12 are gone. Check: a gate run with [display] private on rycs: no kit-display weston survives a killed run and the old 12 are gone | after: B1
 
 
 ### Stretch
