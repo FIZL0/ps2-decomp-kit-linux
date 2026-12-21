@@ -391,6 +391,10 @@ def run(cmd: str, cwd: Path, env: dict, jobs: int, log_path: Path, shared: str, 
         def doc_tests():
             if pick is not None and not doc_pkgs:
                 return 0, ''
+            # `--doc` cannot be mixed with another target selector: a command that names its tests
+            # (`--test demo`, `--lib`, …) has asked for those and not for the doc-tests.
+            if re.search(r'(^|\s)--(test|lib|bin|bins|tests|example|examples|bench|benches)(\s|=|$)', cmd):
+                return 0, ''
             r = subprocess.run(f'{re.sub(r"--message-format(=|\s+)\S+", "", cmd)} --doc {doc_pkgs}', shell=True,
                                cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                env=benv, errors='replace')
