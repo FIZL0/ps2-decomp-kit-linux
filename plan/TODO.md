@@ -62,7 +62,6 @@ build. Do them in order; inside a later phase, tasks that touch different files 
 
 - [ ] **O1**  The oracle, against one trivial function: `./kit oracle` interprets the real code from a RAM dump and calls it with your arguments. Prove it on something with an obvious answer first (a clamp, a distance, a table lookup) so the interpreter is a tool rather than a suspect. Add any unknown opcode it panics on to our ps2-oracle library (FIZL0/ps2-oracle: a test, a tagged release, the tag bumped in crates/kit-oracle/Cargo.toml) | files: crates/kit-oracle/**, research/oracle.txt | after: R1 | test: crates/kit-oracle/tests/basics.rs | journal: o1-oracle
 - [ ] **O2**  Oracle coverage for the arithmetic of F1–F4: run each ported op against the real code over ≥10k generated inputs, including the awkward ones (zero, denormals, the largest magnitudes, equal exponents, exponent differences of 24 and over); a disagreement is fixed in ps2-float and released | files: crates/kit-oracle/tests/**, research/oracle.txt | after: O1 | test: crates/kit-oracle/tests/float.rs | journal: o2-float-oracle
-- [ ] **A1**  The state hash: one function that walks the whole simulation state and hashes it, per tick, with a dump mode that says which field first differed. On an almost empty simulation this feels pointless; it is the highest-leverage task in the project, because from here on every port either keeps the hashes matching or does not, and you find out in seconds | files: crates/game-sim/src/hash.rs | after: F1 | test: crates/game-sim/tests/hash.rs | journal: a1-state-hash
 - [ ] **A2**  The replay harness: a fixture of recorded inputs plus the initial state, run through the simulation, compared tick by tick against the captured hashes or watch values. Make a one-line failure (`tick 413: player.vel.x 1.5 vs 1.500001`), not a diff of two files | files: crates/game-sim/src/replay.rs, crates/game-sim/tests/replay.rs | after: A1 | test: crates/game-sim/tests/replay.rs | journal: a2-replay-harness
 - [ ] **A3**  Make the hash platform-independent and prove it: the same fixture hashes identically on x86-64 and on aarch64 (and on wasm32 if this port will run in a browser). Transcendentals go through the game's own `libm`, never the host's | files: crates/game-sim/tests/platforms.rs | after: A2 | test: crates/game-sim/tests/platforms.rs | journal: a3-platforms
 
@@ -91,6 +90,11 @@ half-ported ones, and it is the first time the port is worth running.
 
 - [ ] **V1**  Load the game's models and textures well enough to draw one actor and the world it stands in, from the user's disc at runtime. Rendering only has to look right, so stop at "recognisably the same scene" and move on | files: crates/game-sim/src/** | after: D5 | test: a screenshot comparison by eye against `./kit shot | journal: v1-first-draw
 - [ ] **V2**  Side-by-side screenshots: the same moment in the original and in the port, from the same save state, in `context/shots/`, with the differences listed. Do this once a subsystem lands, not once at the end → context/shots/ | after: V1 | test: none (by eye) | journal: v2-side-by-side
+
+### Follow-ups
+
+- [ ] **F6** (follow-up, normal) Replay harness names the field: when replay::verify finds a tick whose hash differs from the fixture, it reports only the tick. Let a fixture carry per-tick dumps (game_sim::hash::Dump text, from hash::per_tick_dumps) and have verify return hash::first_divergence's tick and field. Check: cargo test -p game-sim --test replay shows a fixture with one changed bit failing at the right tick, naming the field. | files: crates/game-sim/src/replay.rs, crates/game-sim/tests/replay.rs | after: A1 — also check what A1 skipped: hash tests on aarch64 and wasm32: targets are installed but this machine has no qemu-aarch64, wasmtime or wasmer to execute their binaries
+
 
 ### Stretch
 

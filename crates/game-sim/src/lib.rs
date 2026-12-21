@@ -97,12 +97,11 @@ impl Sim {
         self.ticks += 1;
     }
 
-    /// The state in 64 bits. Add a field here the moment you add it to the state, or a replay test will
-    /// pass over a divergence it cannot see.
+    /// The state in 64 bits: the walk in [`hash`] (module), which also dumps the state field by field
+    /// and names the first field two states differ in. A new state field goes in its `Walk` impl there;
+    /// the impl destructures the struct, so forgetting it does not compile.
     pub fn hash(&self) -> u64 {
-        let mut h = state_hash(&self.ticks.to_le_bytes(), 0);
-        h = state_hash(&self.rng.to_le_bytes(), h);
-        self.ball.hash(h)
+        hash::hash(self)
     }
 }
 
@@ -156,15 +155,9 @@ pub mod physics {
             self.spin *= SPIN_DECAY;
         }
 
-        /// Hashed as bit patterns, in a fixed order.
+        /// Hashed as bit patterns, in a fixed order: its walk in [`crate::hash`].
         pub fn hash(&self, seed: u64) -> u64 {
-            let mut h = seed;
-            for v in [self.pos, self.vel] {
-                for b in v.to_bits() {
-                    h = state_hash(&b.to_le_bytes(), h);
-                }
-            }
-            state_hash(&self.spin.to_bits().to_le_bytes(), h)
+            crate::hash::hash_seeded(self, seed)
         }
     }
 }
@@ -220,6 +213,9 @@ pub mod replay {
 /// generates, ported, with `tests/demo.rs` proving them bit-exact against the original's instructions.
 /// Delete it once your own port has something real in it.
 pub mod demo;
+
+/// The state hash and its dump mode: one walk over the whole state (see the module).
+pub mod hash;
 
 #[cfg(test)]
 mod tests {
