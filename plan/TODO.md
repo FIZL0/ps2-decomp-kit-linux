@@ -90,7 +90,7 @@ half-ported ones, and it is the first time the port is worth running.
 
 ### Follow-ups
 
-- [ ] **F6** (follow-up, normal) Replay harness names the field: when replay::verify finds a tick whose hash differs from the fixture, it reports only the tick. Let a fixture carry per-tick dumps (game_sim::hash::Dump text, from hash::per_tick_dumps) and have verify return hash::first_divergence's tick and field. Check: cargo test -p game-sim --test replay shows a fixture with one changed bit failing at the right tick, naming the field. | files: crates/game-sim/src/replay.rs, crates/game-sim/tests/replay.rs | after: A1 — also check what A1 skipped: hash tests on aarch64 and wasm32: targets are installed but this machine has no qemu-aarch64, wasmtime or wasmer to execute their binaries
+- [ ] **F8** (follow-up, normal) Replay Recording carries per-tick dumps too: From<&Fixture> for Recording copies only the hashes, so replay::run on a fixture with dumps cannot name the field (replay::verify can, since F6). Check: cargo test -p game-sim --test replay shows run() on a converted fixture with one changed bit naming the field. | files: crates/game-sim/src/replay.rs, crates/game-sim/tests/replay.rs | after: F6 — also check what F6 skipped: wasm32 file-loading replay test (a_recording_loads_from_a_file_and_names_it): ad-hoc node WASI runner has no filesystem preopen — also check what F6 skipped: hashes equal across x86-64, aarch64 and wasm32 value for value: tests compare within one target; that is task A3
 
 
 ### Stretch
