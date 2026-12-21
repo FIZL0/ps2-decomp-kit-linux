@@ -208,7 +208,12 @@ fn the_text_sets_the_start_state() {
 
 #[test]
 fn a_recording_loads_from_a_file_and_names_it() {
-    let dir = std::env::temp_dir().join(format!("game-sim-replay-{}", std::process::id()));
+    // TMPDIR first: std::env::temp_dir panics on wasm32-wasi ("not supported by WASI yet"), and on Linux
+    // it reads TMPDIR anyway
+    let tmp = std::env::var_os("TMPDIR").map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    // and process::id panics there too ("no pids on this platform"): one wasm run has the folder alone
+    let pid = if cfg!(target_os = "wasi") { 0 } else { std::process::id() };
+    let dir = tmp.join(format!("game-sim-replay-{pid}"));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("serve.rec");
     std::fs::write(&file, SERVE).unwrap();
@@ -297,6 +302,50 @@ fn a_changed_hash_line_in_a_dump_is_named_as_first_divergence_names_it() {
     let (tick, diff) = game_sim::hash::first_divergence(f.seed, &f.inputs, &f.dumps).unwrap();
     assert_eq!((tick, &diff), (e.tick, e.field.as_ref().unwrap()));
     assert_eq!(diff.path, "hash");
+
+    // run() on the converted fixture: the same tick, and the dump's hash as the recorded one
+    let m = err(&Recording::from(&f));
+    assert_eq!(m.tick, 9);
+    assert_eq!(m.what, Problem::Hash { got: e.got, want: f.dumps[8].hash });
+}
+
+#[test]
+fn run_on_a_converted_fixture_with_dumps_names_the_field() {
+    let f = Fixture::of_port(7, rally());
+    let rec = Recording::from(&f);
+    assert_eq!(rec.dumps.len(), f.dumps.len(), "the dumps come along");
+    assert!(replay::run(&rec).is_ok(), "the port's own dumps replay");
+
+    // one bit of ball.vel's lane y at tick 12 (entry 11)
+    let mut bad = f.clone();
+    let field = bad.dumps[11].fields.iter_mut().find(|x| x.path == "ball.vel").expect("the dump has ball.vel");
+    let Value::Vf(mut lanes) = field.value else { panic!("ball.vel is a vector") };
+    lanes[1] ^= 1;
+    field.value = Value::Vf(lanes);
+
+    let m = err(&Recording::from(&bad));
+    assert_eq!(m.tick, 12);
+    let Problem::Field(d) = &m.what else { panic!("a dump names the field, not just the hash: {m}") };
+    assert_eq!(d.path, "ball.vel");
+    assert_eq!(d.b, Some(Value::Vf(lanes)), "the fixture's value is the second");
+    // the same tick, field and line as verify gives
+    let v = replay::verify(&bad).unwrap_err();
+    assert_eq!(Some(d), v.field.as_ref());
+    assert_eq!(m.to_string(), v.to_string());
+    assert!(m.to_string().starts_with("tick 12: ball.vel: "), "{m}");
+
+    // with the hashes gone, the dumps alone still name it
+    bad.hashes.clear();
+    assert_eq!(err(&Recording::from(&bad)), m);
+}
+
+#[test]
+fn a_dump_past_the_last_input_is_a_mismatch() {
+    let f = Fixture::of_port(7, vec![Input::default(); 4]);
+    let mut rec = Recording::from(&f);
+    rec.inputs.pop();
+    let m = err(&rec);
+    assert_eq!(m.what, Problem::PastTheEnd { ticks: 3 });
 }
 
 #[test]

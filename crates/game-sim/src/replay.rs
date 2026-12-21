@@ -22,7 +22,8 @@
 //! - a **hash**: [`Sim::hash`] after that tick. It sees every field but cannot say which one broke, so a
 //!   hash mismatch names only the tick. Hashes come from another build or machine of the port. A
 //!   [`Fixture`] may carry that build's per-tick dumps too ([`Fixture::of_port`], text form
-//!   [`dumps_to_text`]), and then [`verify`] names the first field that differs as well.
+//!   [`dumps_to_text`]), and then [`verify`] names the first field that differs as well, and so does
+//!   [`run`] on the [`Recording`] made from that fixture.
 //! - a **watch value**: one field of the state (`ball.vel.y`, a lane of a vector, or `rng`) and the
 //!   value it must hold after that tick, bit for bit. This is what you can read from the real game's
 //!   memory, and its mismatch names the field and both values.
@@ -102,8 +103,8 @@ impl fmt::Display for Divergence {
 
 /// Replay a fixture and return the first tick whose hash or dump disagrees, if any, with the first
 /// field that differs when the fixture has that tick's dump. Ticks past the end of `hashes` and
-/// `dumps` are not checked. [`run`] does the same for a [`Recording`] (hashes only) and says it in one
-/// line.
+/// `dumps` are not checked. [`run`] does the same for a [`Recording`] made from it (hashes and dumps)
+/// and says it in one line.
 pub fn verify(f: &Fixture) -> Result<Sim, Divergence> {
     let mut sim = Sim::new(f.seed);
     for (k, &input) in f.inputs.iter().enumerate() {
@@ -242,15 +243,22 @@ pub struct Recording {
     pub hashes: Vec<(u64, u64)>,
     /// Field values, for any ticks.
     pub watches: Vec<Watch>,
+    /// `(tick, every field after it)` ([`hash::dump`]), for any ticks: a tick whose state differs is
+    /// reported with the first field that does ([`Problem::Field`]), and a dump whose fields all match
+    /// but whose `hash = ` line does not, as a [`Problem::Hash`].
+    pub dumps: Vec<(u64, Dump)>,
 }
 
 impl From<&Fixture> for Recording {
+    /// The fixture's hashes and per-tick dumps, both at the tick they were recorded after (entry `k` is
+    /// tick `k + 1`), so [`run`] names the same tick and field [`verify`] does.
     fn from(f: &Fixture) -> Recording {
         Recording {
             start: Sim::new(f.seed),
             inputs: f.inputs.clone(),
             hashes: f.hashes.iter().enumerate().map(|(k, &h)| (k as u64 + 1, h)).collect(),
             watches: Vec::new(),
+            dumps: f.dumps.iter().enumerate().map(|(k, d)| (k as u64 + 1, d.clone())).collect(),
         }
     }
 }
@@ -279,6 +287,9 @@ pub enum Problem {
     BeforeTheStart { ticks: u64 },
     /// The recording gives a float for an integer field.
     NotAnInteger { path: String },
+    /// The state differs from the recording's dump of that tick: the first field that does, the
+    /// simulation's value first ([`Dump::first_difference`]).
+    Field(Difference),
 }
 
 impl fmt::Display for Mismatch {
@@ -305,6 +316,7 @@ impl fmt::Display for Problem {
             Problem::PastTheEnd { ticks } => write!(f, "checked, but the inputs end at tick {ticks}"),
             Problem::BeforeTheStart { ticks } => write!(f, "checked, but the start state is tick {ticks}"),
             Problem::NotAnInteger { path } => write!(f, "{path} is an integer, and the recording gives a float"),
+            Problem::Field(d) => write!(f, "{d}"),
         }
     }
 }
@@ -359,7 +371,7 @@ fn field(sim: &Sim, path: &str) -> Result<Value, Problem> {
 }
 
 /// Every check the recording holds for `tick`, against the state after it: watch values first, in the
-/// recording's order (they name a field), then the hash.
+/// recording's order (they name a field), then the dump (it names a field too), then the hash.
 fn check(rec: &Recording, sim: &Sim, tick: u64) -> Result<(), Mismatch> {
     let fail = |what| Err(Mismatch { tick, what });
     for w in rec.watches.iter().filter(|w| w.tick == tick) {
@@ -373,6 +385,15 @@ fn check(rec: &Recording, sim: &Sim, tick: u64) -> Result<(), Mismatch> {
         };
         if got_bits(&got) != want {
             return fail(Problem::Value { path: w.path.clone(), got, want });
+        }
+    }
+    for (_, want) in rec.dumps.iter().filter(|(t, _)| *t == tick) {
+        let have = hash::dump(sim);
+        if let Some(d) = have.first_difference(want) {
+            return fail(Problem::Field(d));
+        }
+        if have.hash != want.hash {
+            return fail(Problem::Hash { got: have.hash, want: want.hash });
         }
     }
     for &(_, want) in rec.hashes.iter().filter(|(t, _)| *t == tick) {
@@ -392,7 +413,7 @@ pub fn run(rec: &Recording) -> Result<Sim, Mismatch> {
     let mut sim = rec.start.clone();
     let first = sim.ticks;
     let last = first + rec.inputs.len() as u64;
-    let ticks = || rec.watches.iter().map(|w| w.tick).chain(rec.hashes.iter().map(|h| h.0));
+    let ticks = || rec.watches.iter().map(|w| w.tick).chain(rec.hashes.iter().map(|h| h.0)).chain(rec.dumps.iter().map(|d| d.0));
     if let Some(tick) = ticks().filter(|&t| t < first).min() {
         return Err(Mismatch { tick, what: Problem::BeforeTheStart { ticks: first } });
     }
@@ -425,7 +446,7 @@ impl Recording {
                 (sim.ticks, sim.hash())
             })
             .collect();
-        Recording { start, inputs, hashes, watches: Vec::new() }
+        Recording { start, inputs, hashes, watches: Vec::new(), dumps: Vec::new() }
     }
 
     /// Reads a recording file. One item per line, `#` starts a comment:
@@ -455,7 +476,7 @@ impl Recording {
                     return Err(bad("one `seed N` line, first"));
                 }
                 let seed = uint(words[1]).and_then(|s| u32::try_from(s).ok()).ok_or_else(|| bad("seed is 32 bits"))?;
-                rec = Some(Recording { start: Sim::new(seed), inputs: Vec::new(), hashes: Vec::new(), watches: Vec::new() });
+                rec = Some(Recording { start: Sim::new(seed), inputs: Vec::new(), hashes: Vec::new(), watches: Vec::new(), dumps: Vec::new() });
                 continue;
             }
             let rec = rec.as_mut().ok_or_else(|| bad("no `seed N` line before this"))?;
