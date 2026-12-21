@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """B1's check on a real machine, with the real weston and Xwayland (tests/test_display.py uses stand-ins):
 
-    python3 tests/check_display_real.py     (Linux with weston and Xwayland installed; not a gate test)
+    python3 tests/check_display_real.py [--browser]   (Linux with weston and Xwayland; not a gate test)
+
+`--browser` runs part 1 a second time with a real chromium window as the client, whose crashpad handlers
+keep DISPLAY after the X server is gone (what piled up on rycs).
 
 1. A child process opens a PrivateDisplay with a client on it, and is SIGKILLed: its weston, Xwayland and
    client must be gone within a few seconds (the parent-death signal).
@@ -11,9 +14,11 @@ Prints each finding and exits non-zero when one fails. Only processes this scrip
 apart from what the sweep itself ends (displays whose owner is dead, which is the point).
 """
 import os
+import shutil
 import signal
 import subprocess as sp
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -50,15 +55,26 @@ with PrivateDisplay() as env:
     if not env:
         print('NODISPLAY', flush=True); sys.exit(1)
     full = {k: v for k, v in {**os.environ, **env}.items() if v is not None}   # None: drop that variable
-    subprocess.Popen(['sleep', '600'], env=full)
+    subprocess.Popen(sys.argv[2:], env=full, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print('UP', env['DISPLAY'], flush=True)
     time.sleep(600)
 '''
 
 
-def killed_owner(root: str) -> None:
-    child = sp.Popen([sys.executable, '-c', CHILD, root], stdout=sp.PIPE, text=True)
+def browser(tmp: str) -> list[str]:
+    """A real chromium window as the client (it starts crashpad handlers that keep DISPLAY): `--browser`."""
+    exe = next((e for e in ('chromium', 'google-chrome-stable', 'chromium-browser') if shutil.which(e)), None)
+    if not exe:
+        raise SystemExit('--browser: no chromium on PATH')
+    return [exe, f'--user-data-dir={tmp}', '--no-first-run', '--no-default-browser-check', '--ozone-platform=x11',
+            'about:blank']
+
+
+def killed_owner(root: str, client: list[str]) -> None:
+    child = sp.Popen([sys.executable, '-c', CHILD, root, *client], stdout=sp.PIPE, text=True)
     line = child.stdout.readline().split()
+    if line[:1] == ['UP'] and client[0] != 'sleep':
+        time.sleep(8)   # let the browser bring up its window and crashpad handlers
     if not line or line[0] != 'UP':
         check(False, f'a child opens a private display ({line})')
         child.kill()
@@ -71,11 +87,14 @@ def killed_owner(root: str) -> None:
     left = wait_gone(name)
     check(not left, f'SIGKILL of the owner takes weston and Xwayland with it (left: {left})')
     # the client on DISPLAY outlives its X server (nothing ties it to the owner); sweep's second half ends it
-    def stray() -> list[int]:
-        return [pid for pid, _, argv, env in pf._my_procs()
-                if env.get('DISPLAY') == line[1] and argv[:1] == ['sleep']]
-    check(bool(stray()), f'its client on {line[1]} outlives the owner until a sweep (pids {stray()})')
+    def stray() -> list[tuple[int, str]]:
+        return [(pid, Path(argv[0]).name + ('' if 'crashpad' not in ' '.join(argv) else ' (crashpad)'))
+                for pid, _, argv, env in pf._my_procs() if argv and env.get('DISPLAY') == line[1]]
+    check(bool(stray()), f'its client on {line[1]} outlives the owner until a sweep ({stray()})')
     pf.sweep_displays()
+    deadline = time.monotonic() + 10
+    while stray() and time.monotonic() < deadline:
+        time.sleep(0.1)
     check(not stray(), f'no client is left on {line[1]} after a sweep (left: {stray()})')
 
 
@@ -112,7 +131,10 @@ def main() -> int:
         print('skipped: Linux only')
         return 0
     root = str(Path(__file__).resolve().parent.parent)
-    killed_owner(root)
+    killed_owner(root, ['sleep', '600'])
+    if '--browser' in sys.argv[1:]:
+        with tempfile.TemporaryDirectory(prefix='kit-display-check-') as tmp:
+            killed_owner(root, browser(tmp))
     legacy_stale()
     print('FAILED: ' + '; '.join(FAILED) if FAILED else 'all passed')
     return 1 if FAILED else 0
