@@ -376,7 +376,7 @@ def _rel(p: Path) -> str:
 # The kit's own tests: plain scripts, no framework, no kit.toml, no emulator, a few seconds all told.
 # `ps2kit/hooks/guard.py --self-test` is not a step of its own — `tests/test_plan.py` runs it.
 SELF_SUITES = ('tests/test_static.py', 'tests/test_live.py', 'tests/test_record.py',
-               'tests/test_plan.py', 'tests/test_push.py', 'tests/test_gate.py')
+               'tests/test_plan.py', 'tests/test_push.py', 'tests/test_gate.py', 'tests/test_display.py')
 SELF_CARGO = 'cargo test --workspace -q'
 
 
