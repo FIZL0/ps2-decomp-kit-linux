@@ -70,10 +70,13 @@ def killed_owner(root: str) -> None:
     child.wait()
     left = wait_gone(name)
     check(not left, f'SIGKILL of the owner takes weston and Xwayland with it (left: {left})')
-    # the client on DISPLAY: sweep's second half ends what outlived its X server
+    # the client on DISPLAY outlives its X server (nothing ties it to the owner); sweep's second half ends it
+    def stray() -> list[int]:
+        return [pid for pid, _, argv, env in pf._my_procs()
+                if env.get('DISPLAY') == line[1] and argv[:1] == ['sleep']]
+    check(bool(stray()), f'its client on {line[1]} outlives the owner until a sweep (pids {stray()})')
     pf.sweep_displays()
-    stray = [pid for pid, _, argv, env in pf._my_procs() if env.get('DISPLAY') == line[1] and argv[:1] == ['sleep']]
-    check(not stray, f'no client is left on {line[1]} after a sweep (left: {stray})')
+    check(not stray(), f'no client is left on {line[1]} after a sweep (left: {stray()})')
 
 
 def legacy_stale() -> None:
