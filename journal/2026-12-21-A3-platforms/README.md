@@ -49,7 +49,11 @@
 - Real aarch64 hardware: I ran it under qemu user emulation, which runs the same aarch64 binary but
   emulates its float instructions in software. I don't know of a qemu float mismatch that would hide a difference, but I didn't check this on an
   arm64 machine.
-- wasm32 in a browser engine (V8 is the engine under node here; I didn't try Firefox's or Safari's) and the
-  wasm32-unknown-unknown target.
+- Firefox's and Safari's wasm engines: neither browser is installed here (no firefox, and playwright only has
+  chromium). I checked Chromium: `browser-page.cjs` (here) wraps the wasm32-wasip1 test binary into one
+  HTML page with a small WASI shim (args, fd_write into the page, clock, random; everything else ENOSYS).
+  `chromium --headless --dump-dom` on that page showed `test result: ok. 4 passed` and exit 0, with
+  HeadlessChrome/159 as the user agent. The wasm32-unknown-unknown target itself wasn't built: libtest needs
+  WASI, and the integer and float instructions are the same wasm either way.
 - The pinned values against the real game: they are the port's own numbers. Agreement with the PS2 is the
   oracle's job (rule 5 in lib.rs), not this task's.
