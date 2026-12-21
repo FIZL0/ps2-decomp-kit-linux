@@ -175,6 +175,9 @@ pub mod demo;
 /// The state hash and its dump mode: one walk over the whole state (see the module).
 pub mod hash;
 
+/// Matrices and quaternions for bones and cameras, in the PS2 code's order of operations.
+pub mod math;
+
 #[cfg(test)]
 mod tests {
     use super::*;

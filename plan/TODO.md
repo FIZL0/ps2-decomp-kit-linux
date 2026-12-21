@@ -54,7 +54,6 @@ build. Do them in order; inside a later phase, tasks that touch different files 
 ### Phase 4 — the arithmetic, before any ported math
 
 - [ ] **F4**  The game's own transcendentals: whatever `sinf`, `cosf`, `atan2f`, `sqrtf` and `powf` the disc links. They are rarely the standard library's, and a port that calls the host's `sin` will differ in the last bits of every angle. ps2-float's `libm` is the SDK's fdlibm (`libm::sce` one game's variants): check them against the oracle over the full input range, and port the disc's own into ps2-float where they differ | files: src/libm.rs, research/oracle.txt | after: O1 | test: crates/kit-oracle/tests/game.rs | journal: f4-libm
-- [ ] **F5**  The matrix and quaternion helpers the game uses for bones and cameras, built on F1–F3 with the same op order as the original (the order changes the last bits) | files: crates/game-sim/src/math.rs | after: F3 | test: crates/game-sim/tests/math.rs | journal: f5-matrix
 
 ### Phase 5 — the first proven function, and the harness
 
@@ -91,6 +90,8 @@ half-ported ones, and it is the first time the port is worth running.
 ### Follow-ups
 
 - [ ] **F6** (follow-up, normal) Replay harness names the field: when replay::verify finds a tick whose hash differs from the fixture, it reports only the tick. Let a fixture carry per-tick dumps (game_sim::hash::Dump text, from hash::per_tick_dumps) and have verify return hash::first_divergence's tick and field. Check: cargo test -p game-sim --test replay shows a fixture with one changed bit failing at the right tick, naming the field. | files: crates/game-sim/src/replay.rs, crates/game-sim/tests/replay.rs | after: A1 — also check what A1 skipped: hash tests on aarch64 and wasm32: targets are installed but this machine has no qemu-aarch64, wasmtime or wasmer to execute their binaries
+- [ ] **F7** (follow-up, normal) Quaternion slerp and quaternion-from-matrix for bone animation in game_sim::math, in the game's own op order (shortest-path flip, small-angle cutoff, its acos/sin from F4); F5 left them out rather than guess. Check: an oracle test in crates/game-sim/tests/math.rs over 10,000 inputs against the assembled sequence. | files: crates/game-sim/src/math.rs, crates/game-sim/tests/math.rs | after: F4, F5
+- [ ] **B3** (follow-up, low) tests/test_plan.py 'docs and CI files do not need a re-test' fails: ps2kit/runner.toml's untested list now has LICENSE* but the test still wants ['*.md', '.github/*']. Make test and file agree. Check: python3 tests/test_plan.py passes. | files: tests/test_plan.py, ps2kit/runner.toml (still broken after B2: first say why B2's check missed it)
 
 
 ### Stretch
