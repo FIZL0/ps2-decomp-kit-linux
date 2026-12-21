@@ -267,7 +267,8 @@ fn no_host_transcendentals_in_the_sim() {
 
 // ---- the other targets ----
 
-/// Builds and runs this file's tests for aarch64 and wasm32 (see the module docs). Needs the rustup
+/// Builds and runs this file's tests and `tests/replay`'s (the per-tick dump checks) for aarch64 and
+/// wasm32 (see the module docs). Needs the rustup
 /// targets `aarch64-unknown-linux-musl` and `wasm32-wasip1`, `qemu-aarch64-static` and `node` on `PATH`;
 /// fails, naming what is missing, without them. Its own target directory, so the cargo running this test
 /// keeps its lock.
@@ -279,15 +280,22 @@ fn the_fixtures_hash_the_same_on_aarch64_and_wasm32() {
 
     let tmp = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("platforms");
     std::fs::create_dir_all(&tmp).unwrap();
+    // the wasm tests' /tmp: tests/replay writes a file there, and WASI sees only preopened folders
+    let wasi_tmp = tmp.join("wasi-tmp");
+    std::fs::create_dir_all(&wasi_tmp).unwrap();
     // cargo's runner for wasm32-wasip1: `node <this> <test.wasm> <args>`
     let wasi = tmp.join("wasi-runner.cjs");
     std::fs::write(
         &wasi,
-        "const { WASI } = require('node:wasi');\n\
-         const fs = require('node:fs');\n\
-         const wasi = new WASI({ version: 'preview1', args: process.argv.slice(2), env: process.env, returnOnExit: true });\n\
-         const mod = new WebAssembly.Module(fs.readFileSync(process.argv[2]));\n\
-         process.exitCode = wasi.start(new WebAssembly.Instance(mod, wasi.getImportObject()));\n",
+        format!(
+            "const {{ WASI }} = require('node:wasi');\n\
+             const fs = require('node:fs');\n\
+             const wasi = new WASI({{ version: 'preview1', args: process.argv.slice(2),\n\
+               env: {{ ...process.env, TMPDIR: '/tmp' }}, preopens: {{ '/tmp': {:?} }}, returnOnExit: true }});\n\
+             const mod = new WebAssembly.Module(fs.readFileSync(process.argv[2]));\n\
+             process.exitCode = wasi.start(new WebAssembly.Instance(mod, wasi.getImportObject()));\n",
+            wasi_tmp.display().to_string()
+        ),
     )
     .unwrap();
 
@@ -305,7 +313,7 @@ fn the_fixtures_hash_the_same_on_aarch64_and_wasm32() {
     let mut failed = Vec::new();
     for (target, env) in targets {
         let out = Command::new(&cargo)
-            .args(["test", "-p", "game-sim", "--test", "platforms", "--target", target])
+            .args(["test", "-p", "game-sim", "--test", "platforms", "--test", "replay", "--target", target])
             .env("CARGO_TARGET_DIR", tmp.join("target"))
             .envs(env)
             .output()
@@ -314,7 +322,11 @@ fn the_fixtures_hash_the_same_on_aarch64_and_wasm32() {
         // the fixtures must have run there, not been filtered or cfg'd away
         let ran = text.contains("the_simulation_hashes_the_same_everywhere ... ok")
             && text.contains("the_games_libm_gives_the_same_bits_everywhere ... ok")
-            && text.contains("the_ps2_arithmetic_gives_the_same_bits_everywhere ... ok");
+            && text.contains("the_ps2_arithmetic_gives_the_same_bits_everywhere ... ok")
+            // and tests/replay's per-tick dump checks, with the one that needs a file
+            && text.contains("a_fixture_with_dumps_names_the_field_that_broke ... ok")
+            && text.contains("run_on_a_converted_fixture_with_dumps_names_the_field ... ok")
+            && text.contains("a_recording_loads_from_a_file_and_names_it ... ok");
         eprintln!("---- {target} ----\n{text}");
         if !out.status.success() || !ran {
             failed.push(target);
