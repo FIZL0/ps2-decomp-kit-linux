@@ -55,7 +55,7 @@ COMPRESSED = {
 
 
 SCAN_BYTES = 256 << 10     # enough to judge a file; a disc has 1500 of them and the scan is pure Python
-ARCHIVE_MAGIC = (b'AFS\x00', b'PACK', b'CPK ', b'PK\x03\x04', b'RIFF', b'BIGF', b'ARC\x00')
+ARCHIVE_MAGIC = (b'AFS\x00', b'PACK', b'CPK ', b'PK\x03\x04', b'BIGF', b'ARC\x00')
 
 
 def _offset_table(head: bytes, size: int) -> bool:
@@ -264,17 +264,18 @@ class Disc:
                     (a count, then ascending offsets inside the file) at the start.
         * `media`   video, audio or images by extension; never scanned.
         * `data`    anything else.
-        A guess, and written as one: the listing marks code with `?` when only the heuristic says so.
+        A guess, and the listing says so in its footer. `code` is the opcode heuristic of `./kit elf --scan`
+        (at least 8 KB, mostly valid MIPS opcodes, `jal`s into the file's own range), not a size test.
         """
         ext = os.path.splitext(e.path)[1].upper()
         head = b''.join(self._stream(e.lba, min(e.size, SCAN_BYTES)))
         if head[:4] == b'\x7fELF':
             return 'elf'
-        if head[:4] in ARCHIVE_MAGIC or _offset_table(head, e.size):
-            return 'archive'
         from ps2kit import elf as ELF
         if ext in ELF.MEDIA_EXT:
             return 'media'
+        if head[:4] in ARCHIVE_MAGIC or _offset_table(head, e.size):
+            return 'archive'
         if e.size >= 0x2000:
             cand = ELF.scan_blob(e.path, head, e.size)
             if cand.valid > 0.6 and cand.jals > 8:
