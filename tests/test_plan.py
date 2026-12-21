@@ -429,7 +429,7 @@ def test_runner_config():
            'plan and journal come from kit.toml, and every brief ends with the phase')
         eq(r['joinable'], ['plan/*.md', 'notes/j/*.md', 'research/oracle.txt'], 'joinable: plan, journal, oracle')
         eq(r['join'], {'research/oracle.txt': './kit oracle join {union} {out}'}, 'the oracle file joins via ./kit')
-        eq(r['untested'], ['*.md', '.github/*'], 'docs and CI files do not need a re-test')
+        eq(r['untested'], ['*.md', 'LICENSE*', '.github/*'], 'docs, licence and CI files do not need a re-test')
         eq((s['git']['push'], s['git']['push_merge']), ('origin', False), '[git] carries over')
         eq(r['slots'], 5, 'a kit.toml [agent-runner] table wins')
         eq(tomllib.loads('\n'.join(K._toml(s))), s, 'the generated file reads back as the same settings')
