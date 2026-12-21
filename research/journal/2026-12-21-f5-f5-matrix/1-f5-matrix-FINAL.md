@@ -43,7 +43,7 @@ Angles come in as a sine and cosine pair. Which sin and cos the game uses belong
 - The test hand-assembles each sequence. It uses VU0 macro ops, lqc2 and sqc2, and FPU ops. A small assembler inside the test does this.
 - It runs each sequence on ps2-oracle's EE interpreter (`kit_oracle::Ee::bare`).
 - It compares the result bit for bit with the Rust code. Each function gets 10,000 generated inputs. Most are ordinary floats from 2^-20 to 2^20. Some are near 1. Some are ±0 or ±1. Some are raw bit patterns, including denormals and exponent 255.
-- Covered: apply, mul, translate, inverse_rigid, transpose, outer, inner, normalize, rotate_x/y/z, camera (as the composition of the assembled routines), quaternion mul, conjugate, normalize, from_axis and to_matrix.
+- Covered: apply, mul, translate, inverse_rigid, transpose, outer, inner, normalize, scale, rotate_x/y/z, camera (as the composition of the assembled routines), quaternion mul, conjugate, normalize, from_axis and to_matrix.
 - All 11 tests pass. Clippy is clean. `./kit audit` is ok.
 - Order matters. A test sums the transform in the reverse order. That changes the result bits on more than 10% of 10,000 inputs.
 - A separate test checks that the helpers mean what they say. It covers identity, a quarter turn, an inverse that cancels, a camera at the origin giving identity, and a quaternion quarter turn equal to the matrix quarter turn.

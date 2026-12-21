@@ -466,6 +466,12 @@ fn outer_inner_and_normalize_match_libvu0_over_ten_thousand_inputs() {
         let v = g.vector();
         differ(&bits(math::normalize(vf(&v))), &n.run(&v, &[], 4), &[&v])
     });
+    // sceVu0ScaleVector: the scalar moved into vf5.x, then vmulx.xyzw
+    let mut s = Routine::new(&[lqc2(4, 0, A1), lqc2(5, 0, A2), vmul_bc(XYZW, 6, 4, 5, BX), sqc2(6, 0, A0), JR_RA, NOP]);
+    prove("scale", 17, |g| {
+        let (v, k) = (g.vector(), g.vector());
+        differ(&bits(math::scale(vf(&v), F(f32::from_bits(k[0])))), &s.run(&v, &k, 4), &[&v, &k])
+    });
 }
 
 #[test]
