@@ -1,7 +1,7 @@
 //! The replay harness (`game_sim::replay`): a recording run through the simulation and checked tick by
 //! tick, with the first mismatch said in one line.
 
-use game_sim::replay::{self, Fixture, Mismatch, Problem, Recording, Watch};
+use game_sim::replay::{self, Fixture, Mismatch, Problem, Recording, Want, Watch};
 use game_sim::{Input, Sim};
 use ps2_float::{F, Vf};
 
@@ -60,7 +60,7 @@ fn a_changed_value_is_one_line_with_the_tick_field_and_both_values() {
     let mut rec = recorded();
     // the recorded value one bit off, at tick 1: the shape of a real port's last-bit divergence
     let w = rec.watches.iter_mut().find(|w| w.tick == 1).unwrap();
-    w.bits += 1;
+    w.want = Want::Bits(2.85f32.to_bits() as u64 + 1);
     let m = err(&rec);
     assert_eq!(m.tick, 1);
     assert_eq!(m.to_string(), "tick 1: ball.vel.y 2.85 vs 2.8500001");
@@ -160,8 +160,64 @@ fn a_bad_line_is_named() {
 #[test]
 fn values_read_as_floats_hex_bits_or_integers() {
     let rec = Recording::from_text("seed 1\nwatch 0 a 1.5\nwatch 0 b 0x3fc00000\nwatch 0 c 42\nwatch 0 d -1\nwatch 0 e 1e3\n").unwrap();
-    let bits: Vec<u64> = rec.watches.iter().map(|w| w.bits).collect();
-    assert_eq!(bits, [0x3fc0_0000, 0x3fc0_0000, 42, 0xffff_ffff, 1000f32.to_bits() as u64]);
+    let wants: Vec<Want> = rec.watches.iter().map(|w| w.want).collect();
+    assert_eq!(wants, [Want::Float(0x3fc0_0000), Want::Bits(0x3fc0_0000), Want::Int(42), Want::Int(-1), Want::Float(1000f32.to_bits())]);
+}
+
+#[test]
+fn a_number_means_what_its_field_is() {
+    // a whole number on a float field is that float, not its bits
+    assert!(replay::run(&Recording::from_text("seed 7\nwatch 0 ball.vel.y 3\nwatch 0 rng 7\n").unwrap()).is_ok());
+    // negative on a 64-bit field is 64 bits wide
+    let mut rec = serve();
+    rec.start.ticks = u64::MAX;
+    rec.inputs.clear();
+    rec.watches = vec![Watch { tick: u64::MAX, path: "ticks".into(), want: Want::Int(-1) }];
+    assert!(replay::run(&rec).is_ok());
+    // a float on an integer field is an error, not a comparison of bits
+    let rec = Recording::from_text("seed 7\nwatch 0 rng 7.0\n").unwrap();
+    assert_eq!(err(&rec).to_string(), "tick 0: rng is an integer, and the recording gives a float");
+}
+
+#[test]
+fn a_check_before_the_start_state_is_a_mismatch() {
+    let mut start = Sim::new(1);
+    start.ticks = 50;
+    let mut rec = Recording::of_port(start, vec![Input::default(); 3]);
+    rec.watches.push(Watch::bits(10, "rng", 1));
+    assert_eq!(err(&rec).to_string(), "tick 10: checked, but the start state is tick 50");
+}
+
+#[test]
+fn the_text_sets_the_start_state() {
+    let text = "seed 7\nset ticks 200\nset ball.vel.y 0.0\nset ball.pos.x -1.5\nset ball.spin 0x3f000000\nset rng 9\n\
+                input 0 0 0 x2\nwatch 200 ball.vel.y 0.0\nwatch 201 ball.vel.y -0.15\nwatch 202 rng 9\n";
+    let rec = Recording::from_text(text).unwrap();
+    assert_eq!(rec.start.ball.spin, F(0.5));
+    assert_eq!(rec.start.ball.pos.0[0], -1.5);
+    assert_eq!(replay::assert_replays(&rec).ticks, 202);
+
+    let e = Recording::from_text("seed 7\nset ball.foo 1\n").unwrap_err();
+    assert!(e.starts_with("line 2: ball.foo is not a field of the state"), "{e}");
+    let e = Recording::from_text("seed 7\ninput 0 0 0\nset rng 1\n").unwrap_err();
+    assert!(e.starts_with("line 3: `set` is the start state"), "{e}");
+    assert!(Recording::from_text("seed 7\nset ball.vel 1\n").is_err());
+    assert!(Recording::from_text("seed 7\ninput 0 0 0 x0\n").unwrap_err().contains("at least 1"));
+}
+
+#[test]
+fn a_recording_loads_from_a_file_and_names_it() {
+    let dir = std::env::temp_dir().join(format!("game-sim-replay-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("serve.rec");
+    std::fs::write(&file, SERVE).unwrap();
+    assert_eq!(Recording::load(&file).unwrap().inputs.len(), 15);
+    std::fs::write(&file, "seed 7\nbogus\n").unwrap();
+    let e = Recording::load(&file).unwrap_err();
+    assert!(e.contains("serve.rec: line 2:"), "{e}");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::remove_dir(&dir).unwrap();
+    assert!(Recording::load(dir.join("missing.rec")).unwrap_err().contains("missing.rec"));
 }
 
 #[test]

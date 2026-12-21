@@ -81,19 +81,51 @@ pub struct Watch {
     /// The field's path in the state dump ([`hash::dump`]), with `.x` `.y` `.z` `.w` after a vector's
     /// path for one lane: `ball.vel.y`.
     pub path: String,
-    /// The value: a float's bit pattern, or an integer's value.
-    pub bits: u64,
+    /// The value it must hold.
+    pub want: Want,
+}
+
+/// A recorded value, as it was written. What it means depends on the field it is compared with, so a
+/// `3` is the float `3.0` on a float field and the integer 3 on an integer one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    /// Exact bits: a float's bit pattern or an integer's value (written in hex).
+    Bits(u64),
+    /// A whole number (written in decimal): on a float field, that number as a float.
+    Int(i64),
+    /// A float, as its bits (written with a point or exponent): only for a float field.
+    Float(u32),
 }
 
 impl Watch {
     /// A float field (or a vector's lane) that must hold exactly `v`.
     pub fn float(tick: u64, path: &str, v: f32) -> Watch {
-        Watch { tick, path: path.to_string(), bits: v.to_bits() as u64 }
+        Watch { tick, path: path.to_string(), want: Want::Float(v.to_bits()) }
     }
 
     /// A field that must hold these bits: an integer's value, or a float's bit pattern.
     pub fn bits(tick: u64, path: &str, bits: u64) -> Watch {
-        Watch { tick, path: path.to_string(), bits }
+        Watch { tick, path: path.to_string(), want: Want::Bits(bits) }
+    }
+}
+
+impl Want {
+    /// The bits this value is on a field like `like` (as [`got_bits`] gives them), or why it cannot be.
+    fn on(self, path: &str, like: &Value) -> Result<u64, Problem> {
+        let float = matches!(like, Value::F(_));
+        Ok(match self {
+            Want::Bits(b) => b,
+            Want::Float(b) if float => b as u64,
+            Want::Float(_) => return Err(Problem::NotAnInteger { path: path.to_string() }),
+            Want::Int(i) if float => (i as f32).to_bits() as u64,
+            Want::Int(i) => match like {
+                Value::U8(_) => i as u8 as u64,
+                Value::U16(_) => i as u16 as u64,
+                Value::U32(_) => i as u32 as u64,
+                Value::I32(_) => i as i32 as u32 as u64,
+                _ => i as u64,
+            },
+        })
     }
 }
 
@@ -141,12 +173,21 @@ pub enum Problem {
     WholeVector { path: String },
     /// The recording checks a tick past the end of its inputs.
     PastTheEnd { ticks: u64 },
+    /// The recording checks a tick before its start state's.
+    BeforeTheStart { ticks: u64 },
+    /// The recording gives a float for an integer field.
+    NotAnInteger { path: String },
 }
 
 impl fmt::Display for Mismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "tick {}: ", self.tick)?;
-        match &self.what {
+        write!(f, "tick {}: {}", self.tick, self.what)
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
             Problem::Value { path, got, want } => {
                 let (g, w) = (show(got, got_bits(got)), show(got, *want));
                 if g == w {
@@ -160,6 +201,8 @@ impl fmt::Display for Mismatch {
             Problem::NoField { path } => write!(f, "{path} is not a field of the state"),
             Problem::WholeVector { path } => write!(f, "{path} is a vector: watch one lane, as {path}.x"),
             Problem::PastTheEnd { ticks } => write!(f, "checked, but the inputs end at tick {ticks}"),
+            Problem::BeforeTheStart { ticks } => write!(f, "checked, but the start state is tick {ticks}"),
+            Problem::NotAnInteger { path } => write!(f, "{path} is an integer, and the recording gives a float"),
         }
     }
 }
@@ -218,10 +261,16 @@ fn field(sim: &Sim, path: &str) -> Result<Value, Problem> {
 fn check(rec: &Recording, sim: &Sim, tick: u64) -> Result<(), Mismatch> {
     let fail = |what| Err(Mismatch { tick, what });
     for w in rec.watches.iter().filter(|w| w.tick == tick) {
-        match field(sim, &w.path) {
-            Ok(v) if got_bits(&v) == w.bits => {}
-            Ok(got) => return fail(Problem::Value { path: w.path.clone(), got, want: w.bits }),
+        let got = match field(sim, &w.path) {
+            Ok(v) => v,
             Err(p) => return fail(p),
+        };
+        let want = match w.want.on(&w.path, &got) {
+            Ok(b) => b,
+            Err(p) => return fail(p),
+        };
+        if got_bits(&got) != want {
+            return fail(Problem::Value { path: w.path.clone(), got, want });
         }
     }
     for &(_, want) in rec.hashes.iter().filter(|(t, _)| *t == tick) {
@@ -234,13 +283,18 @@ fn check(rec: &Recording, sim: &Sim, tick: u64) -> Result<(), Mismatch> {
 }
 
 /// Replay a recording from its start state, checking every recorded hash and watch value at its tick,
-/// and return the first one that disagrees. Watches at tick 0 check the start state. A check past the
-/// last input is a mismatch too (the recording is longer than its inputs), not a check skipped.
+/// and return the first one that disagrees. Watches at the start state's tick (0 for `Sim::new`) check
+/// the start state. A check before the start state or past the last input is a mismatch too, not a
+/// check skipped.
 pub fn run(rec: &Recording) -> Result<Sim, Mismatch> {
     let mut sim = rec.start.clone();
     let first = sim.ticks;
     let last = first + rec.inputs.len() as u64;
-    let past = rec.watches.iter().map(|w| w.tick).chain(rec.hashes.iter().map(|h| h.0)).filter(|&t| t > last).min();
+    let ticks = || rec.watches.iter().map(|w| w.tick).chain(rec.hashes.iter().map(|h| h.0));
+    if let Some(tick) = ticks().filter(|&t| t < first).min() {
+        return Err(Mismatch { tick, what: Problem::BeforeTheStart { ticks: first } });
+    }
+    let past = ticks().filter(|&t| t > last).min();
     check(rec, &sim, first)?;
     for &input in &rec.inputs {
         sim.tick(input);
@@ -276,11 +330,12 @@ impl Recording {
     ///
     /// ```text
     /// seed 0x12345678              the start state: Sim::new(seed); must come first
+    /// set ball.vel.y 0.0           then any of its fields as the game had them, before the inputs
     /// input 0x0010 -5 12           one tick: buttons, stick x, stick y
     /// input 0 0 0 x30              the same input for 30 ticks
     /// hash 413 0x481ba2a2d10eb072  Sim::hash after tick 413
-    /// watch 413 ball.vel.y 1.5     a field after tick 413: a float as written, or
-    /// watch 413 rng 0x2a           bits / an integer in hex (or decimal, without a point)
+    /// watch 413 ball.vel.y 1.5     a field after tick 413: a number as written (on a float field
+    /// watch 413 rng 0x2a           `3` is 3.0), or exact bits in hex
     /// ```
     ///
     /// Errors name the line.
@@ -297,48 +352,97 @@ impl Recording {
                 if rec.is_some() || words.len() != 2 {
                     return Err(bad("one `seed N` line, first"));
                 }
-                let seed = u32::try_from(int(words[1]).ok_or_else(|| bad("not a seed"))?).map_err(|_| bad("seed is 32 bits"))?;
+                let seed = uint(words[1]).and_then(|s| u32::try_from(s).ok()).ok_or_else(|| bad("seed is 32 bits"))?;
                 rec = Some(Recording { start: Sim::new(seed), inputs: Vec::new(), hashes: Vec::new(), watches: Vec::new() });
                 continue;
             }
             let rec = rec.as_mut().ok_or_else(|| bad("no `seed N` line before this"))?;
             match (words[0], words.len()) {
+                ("set", 3) => {
+                    if !rec.inputs.is_empty() {
+                        return Err(bad("`set` is the start state: before the first input"));
+                    }
+                    let want = number(words[2]).ok_or_else(|| bad("not a value"))?;
+                    set(&mut rec.start, words[1], want).map_err(|p| bad(&p.to_string()))?;
+                }
                 ("input", 4 | 5) => {
-                    let buttons = int(words[1]).and_then(|b| u16::try_from(b).ok()).ok_or_else(|| bad("buttons are 16 bits"))?;
+                    let buttons = uint(words[1]).and_then(|b| u16::try_from(b).ok()).ok_or_else(|| bad("buttons are 16 bits"))?;
                     let x = words[2].parse::<i8>().map_err(|_| bad("stick x is -128..127"))?;
                     let y = words[3].parse::<i8>().map_err(|_| bad("stick y is -128..127"))?;
                     let times = match words.get(4) {
-                        Some(r) => r.strip_prefix('x').and_then(|r| r.parse::<usize>().ok()).ok_or_else(|| bad("repeat is xN"))?,
+                        Some(r) => r.strip_prefix('x').and_then(|r| r.parse::<usize>().ok()).filter(|&n| n > 0).ok_or_else(|| bad("repeat is xN, N at least 1"))?,
                         None => 1,
                     };
                     rec.inputs.extend(std::iter::repeat_n(Input { buttons, stick: (x, y) }, times));
                 }
                 ("hash", 3) => {
                     let tick = words[1].parse().map_err(|_| bad("not a tick"))?;
-                    rec.hashes.push((tick, int(words[2]).ok_or_else(|| bad("not a hash"))?));
+                    rec.hashes.push((tick, uint(words[2]).ok_or_else(|| bad("not a hash"))?));
                 }
                 ("watch", 4) => {
                     let tick = words[1].parse().map_err(|_| bad("not a tick"))?;
-                    let v = words[3];
-                    let bits = match int(v) {
-                        Some(b) => b,
-                        None => v.parse::<f32>().map_err(|_| bad("not a value"))?.to_bits() as u64,
-                    };
-                    rec.watches.push(Watch::bits(tick, words[2], bits));
+                    let want = number(words[3]).ok_or_else(|| bad("not a value"))?;
+                    rec.watches.push(Watch { tick, path: words[2].to_string(), want });
                 }
-                _ => return Err(bad("expected seed, input, hash or watch")),
+                _ => return Err(bad("expected seed, set, input, hash or watch")),
             }
         }
         rec.ok_or_else(|| "no `seed N` line".to_string())
     }
+
+    /// [`Recording::from_text`] of a file; errors name the file.
+    pub fn load(path: impl AsRef<std::path::Path>) -> Result<Recording, String> {
+        let path = path.as_ref();
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Recording::from_text(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
 }
 
-/// `0x…` hex, or a plain decimal integer (no point, no exponent: those are floats). A negative one is
-/// an `i32`'s bits.
-fn int(s: &str) -> Option<u64> {
+/// Sets one field of a start state (a vector by lane), as a `set` line does. Destructures the state, so
+/// a field added to it does not compile until it is here too; and checks the result against the dump,
+/// so a path this misses is an error, not a field silently left as it was.
+fn set(sim: &mut Sim, path: &str, want: Want) -> Result<(), Problem> {
+    let like = field(sim, path)?;
+    let bits = want.on(path, &like)?;
+    let b32 = bits as u32;
+    {
+        let Sim { ticks, rng, ball } = &mut *sim;
+        let crate::physics::Ball { pos, vel, spin } = ball;
+        let lane = |p: &str| ["x", "y", "z", "w"].iter().position(|&l| path.strip_prefix(p) == Some(l));
+        match path {
+            "ticks" => *ticks = bits,
+            "rng" => *rng = b32,
+            "ball.spin" => *spin = ps2_float::F(f32::from_bits(b32)),
+            _ => {
+                if let Some(k) = lane("ball.pos.") {
+                    pos.0[k] = f32::from_bits(b32);
+                } else if let Some(k) = lane("ball.vel.") {
+                    vel.0[k] = f32::from_bits(b32);
+                }
+            }
+        }
+    }
+    match field(sim, path) {
+        Ok(v) if got_bits(&v) == bits => Ok(()),
+        _ => Err(Problem::NoField { path: path.to_string() }),
+    }
+}
+
+/// `0x…` hex or a plain decimal integer, unsigned.
+fn uint(s: &str) -> Option<u64> {
     match s.strip_prefix("0x") {
         Some(h) => u64::from_str_radix(h, 16).ok(),
-        None if s.starts_with('-') => s.parse::<i32>().ok().map(|v| v as u32 as u64),
         None => s.parse().ok(),
     }
+}
+
+/// A recorded value as written: hex bits, a whole number, or a float (a point, an exponent, `NaN`, `inf`).
+fn number(s: &str) -> Option<Want> {
+    if s.starts_with("0x") {
+        return uint(s).map(Want::Bits);
+    }
+    if let Ok(i) = s.parse::<i64>() {
+        return Some(Want::Int(i));
+    }
+    s.parse::<f32>().ok().map(|f| Want::Float(f.to_bits()))
 }
