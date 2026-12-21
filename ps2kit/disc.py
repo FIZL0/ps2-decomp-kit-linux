@@ -440,7 +440,7 @@ def _print_listing(d: Disc, files: list[Entry], limit: int, c) -> int:
         index.write_text('\n'.join(_row(e, '' if e.is_dir else kinds.get(e.path) or d.kind(e)) for e in every) + '\n',
                          encoding='utf-8')
         print(f'… {len(files) - limit} more (--limit N, or read the full listing: {_rel(index, c)})')
-    print('kinds are guesses from the first 256 KB: elf = ELF magic; code = MIPS opcodes + self-calls (an overlay);\n'
+    print('kinds are guesses from the first 256 KB: elf = ELF magic; code = MIPS opcodes + stack prologues + self-calls (an overlay);\n'
           'archive = known magic or an offset table; media = by extension; data = the rest')
     return 0
 
