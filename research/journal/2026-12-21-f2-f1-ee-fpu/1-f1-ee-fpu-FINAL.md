@@ -1,6 +1,6 @@
-# 1 — f1 ee fpu (PART)
+# 1 — f1 ee fpu (FINAL)
 
-Task F2. 2026-12-21.
+Tasks F2 and F1 (combined in one session; F1 is the add/sub/mul/div/sqrt part). 2026-12-21.
 
 ## What I did
 
