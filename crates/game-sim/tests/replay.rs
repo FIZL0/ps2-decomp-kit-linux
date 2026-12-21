@@ -287,6 +287,19 @@ fn a_changed_hash_with_a_dump_still_names_a_field() {
 }
 
 #[test]
+fn a_changed_hash_line_in_a_dump_is_named_as_first_divergence_names_it() {
+    let mut f = Fixture::of_port(7, rally());
+    f.dumps[8].hash ^= 1; // tick 9's `hash = ` line; every field and `hashes` still match
+    let e = replay::verify(&f).unwrap_err();
+    assert_eq!(e.tick, 9);
+    assert_eq!(e.want, f.dumps[8].hash);
+    assert_ne!(e.got, e.want);
+    let (tick, diff) = game_sim::hash::first_divergence(f.seed, &f.inputs, &f.dumps).unwrap();
+    assert_eq!((tick, &diff), (e.tick, e.field.as_ref().unwrap()));
+    assert_eq!(diff.path, "hash");
+}
+
+#[test]
 fn dump_text_with_a_bad_line_names_its_line_in_the_whole_text() {
     let f = Fixture::of_port(7, vec![Input::default(); 3]);
     let text = replay::dumps_to_text(&f.dumps);

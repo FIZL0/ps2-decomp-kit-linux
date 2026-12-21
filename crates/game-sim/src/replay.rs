@@ -125,14 +125,15 @@ pub fn verify(f: &Fixture) -> Result<Sim, Divergence> {
                         path: "hash".to_string(),
                         other_path: None,
                         a: Some(Value::U64(got)),
-                        b: Some(Value::U64(recorded.copied().unwrap_or(want.hash))),
+                        b: Some(Value::U64(if hash_differs { recorded.copied().unwrap_or(want.hash) } else { want.hash })),
                     })
                 })
             }
             None => None,
         };
         if hash_differs || field.is_some() {
-            let want = recorded.copied().or(dump.map(|d| d.hash)).unwrap_or(got);
+            // the recorded hash that disagrees: `hashes`' entry, else the dump's own `hash = ` line
+            let want = if hash_differs { recorded.copied() } else { dump.map(|d| d.hash) }.unwrap_or(got);
             return Err(Divergence { tick: sim.ticks, got, want, field });
         }
     }
