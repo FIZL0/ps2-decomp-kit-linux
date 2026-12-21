@@ -203,12 +203,12 @@ mod tests {
             sim.tick(i);
             sim.hash()
         }).collect();
-        let good = replay::Fixture { seed: 7, inputs: inputs.clone(), hashes: hashes.clone() };
+        let good = replay::Fixture::of_hashes(7, inputs.clone(), hashes.clone());
         assert!(replay::verify(&good).is_ok());
 
         let mut bad = good.clone();
         bad.hashes[4] ^= 1;
-        let (tick, _, _) = replay::verify(&bad).expect_err("a changed hash must be noticed");
+        let tick = replay::verify(&bad).expect_err("a changed hash must be noticed").tick;
         assert_eq!(tick, 5, "the fifth tick is the one that differs");
     }
 }

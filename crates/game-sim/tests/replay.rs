@@ -2,6 +2,7 @@
 //! tick, with the first mismatch said in one line.
 
 use game_sim::replay::{self, Fixture, Mismatch, Problem, Recording, Want, Watch};
+use game_sim::hash::Value;
 use game_sim::{Input, Sim};
 use ps2_float::{F, Vf};
 
@@ -223,10 +224,95 @@ fn a_recording_loads_from_a_file_and_names_it() {
 #[test]
 fn a_fixture_is_a_recording_of_its_hashes() {
     let inputs = vec![Input::default(); 12];
-    let mut f = Fixture { seed: 3, hashes: game_sim::hash::per_tick(3, &inputs), inputs };
+    let mut f = Fixture::of_hashes(3, inputs.clone(), game_sim::hash::per_tick(3, &inputs));
     assert!(replay::run(&Recording::from(&f)).is_ok());
     f.hashes[4] ^= 1;
-    let (tick, _, _) = replay::verify(&f).unwrap_err();
-    assert_eq!(tick, 5);
+    let e = replay::verify(&f).unwrap_err();
+    assert_eq!(e.tick, 5);
+    assert_eq!(e.field, None, "a hash alone cannot name the field");
+    assert!(e.to_string().starts_with("tick 5: hash "), "{e}");
     assert_eq!(err(&Recording::from(&f)).tick, 5, "both count ticks alike");
+}
+
+/// Ten ticks of no input, then a button held: the ball moves, so its fields change every tick.
+fn rally() -> Vec<Input> {
+    let mut inputs = vec![Input::default(); 10];
+    inputs.extend(serve().inputs.into_iter().skip(10));
+    inputs.extend(vec![Input::default(); 15]);
+    inputs
+}
+
+#[test]
+fn a_fixture_with_dumps_names_the_field_that_broke() {
+    let f = Fixture::of_port(7, rally());
+    assert_eq!(f.dumps.len(), f.inputs.len());
+    assert!(replay::verify(&f).is_ok(), "the port's own dumps match");
+
+    // one bit of one field (lane y of ball.vel) at tick 12 (entry 11), then the dumps travel as text
+    let mut edited = f.dumps.clone();
+    let field = edited[11].fields.iter_mut().find(|x| x.path == "ball.vel").expect("the dump has ball.vel");
+    let Value::Vf(mut lanes) = field.value else { panic!("ball.vel is a vector") };
+    lanes[1] ^= 1;
+    field.value = Value::Vf(lanes);
+    let text = replay::dumps_to_text(&edited);
+
+    let mut bad = f.clone();
+    bad.dumps = replay::dumps_from_text(&text).expect("the edited text reads");
+    assert_eq!(bad.dumps, edited, "the text form reads back exactly");
+    let e = replay::verify(&bad).unwrap_err();
+    assert_eq!(e.tick, 12);
+    let d = e.field.as_ref().expect("a dump names the field");
+    assert_eq!(d.path, "ball.vel");
+    assert_eq!(d.b, Some(Value::Vf(lanes)), "the fixture's value is the second");
+    assert!(e.to_string().starts_with("tick 12: ball.vel: "), "{e}");
+
+    // the same answer as hash::first_divergence over the same dumps
+    let (tick, diff) = game_sim::hash::first_divergence(bad.seed, &bad.inputs, &bad.dumps).unwrap();
+    assert_eq!((tick, &diff), (e.tick, d));
+
+    // with the hashes gone, the dumps alone still catch it
+    bad.hashes.clear();
+    assert_eq!(replay::verify(&bad).unwrap_err().tick, 12);
+}
+
+#[test]
+fn a_changed_hash_with_a_dump_still_names_a_field() {
+    let mut f = Fixture::of_port(7, rally());
+    f.hashes[6] ^= 1 << 40;
+    let e = replay::verify(&f).unwrap_err();
+    assert_eq!(e.tick, 7);
+    // every field matches the dump: the report says the hash line is what differs
+    assert_eq!(e.field.as_ref().unwrap().path, "hash");
+    assert_eq!(e.want, f.hashes[6]);
+}
+
+#[test]
+fn a_changed_hash_line_in_a_dump_is_named_as_first_divergence_names_it() {
+    let mut f = Fixture::of_port(7, rally());
+    f.dumps[8].hash ^= 1; // tick 9's `hash = ` line; every field and `hashes` still match
+    let e = replay::verify(&f).unwrap_err();
+    assert_eq!(e.tick, 9);
+    assert_eq!(e.want, f.dumps[8].hash);
+    assert_ne!(e.got, e.want);
+    let (tick, diff) = game_sim::hash::first_divergence(f.seed, &f.inputs, &f.dumps).unwrap();
+    assert_eq!((tick, &diff), (e.tick, e.field.as_ref().unwrap()));
+    assert_eq!(diff.path, "hash");
+}
+
+#[test]
+fn dump_text_with_a_bad_line_names_its_line_in_the_whole_text() {
+    let f = Fixture::of_port(7, vec![Input::default(); 3]);
+    let text = replay::dumps_to_text(&f.dumps);
+    let per = f.dumps[0].to_text().lines().count();
+    // break the second dump's ball.spin line: its number counts the first dump's lines too
+    let n = f.dumps[0].to_text().lines().position(|l| l.starts_with("ball.spin ")).unwrap() + 1;
+    let broken: String = text
+        .lines()
+        .enumerate()
+        .map(|(k, l)| if k + 1 == per + n { "ball.spin f = zz\n".to_string() } else { format!("{l}\n") })
+        .collect();
+    let e = replay::dumps_from_text(&broken).unwrap_err();
+    assert!(e.starts_with(&format!("line {}:", per + n)), "{e}");
+    let cut: String = text.lines().take(per + 1).map(|l| format!("{l}\n")).collect();
+    assert!(replay::dumps_from_text(&cut).unwrap_err().contains("no `hash = ` line"));
 }
