@@ -162,52 +162,10 @@ pub mod physics {
     }
 }
 
-/// The acceptance test for the whole port: same input, same state, frame by frame.
-///
-/// **Stub — this is where a real port's hours go, and it is worth them.** The idea, which has caught more
-/// bugs in practice than any unit test:
-///
-/// 1. Record a session on the real game: the input every frame (`./kit record`), plus whatever state you
-///    can read per frame (positions, scores, an RNG word) and the frame it was read on.
-/// 2. Write it to a fixture file next to the test — *not* into git if it contains game data.
-/// 3. Feed the same inputs to [`Sim`] and compare at every tick, not just at the end. The first
-///    disagreement is the bug; everything after it is noise.
-/// 4. Keep one fixture that is quick (a few seconds of play, run on every `./kit check`) and the long
-///    ones behind `#[ignore]`, with a line in the doc comment saying how to run them.
-///
-/// Once it passes, it is also a regression test for every refactor afterwards, and — if the hash is in
-/// it — a cross-platform test for free: run the same fixture on wasm32 and aarch64 and the hashes must
-/// match exactly.
-pub mod replay {
-    use super::{Input, Sim};
-
-    /// One recorded session.
-    #[derive(Clone, Debug, Default)]
-    pub struct Fixture {
-        /// What the original was seeded with.
-        pub seed: u32,
-        /// One entry per frame.
-        pub inputs: Vec<Input>,
-        /// Optional: the expected [`Sim::hash`] per frame. Empty means "only the end state is checked",
-        /// which is how a fixture starts life before the hashes are trustworthy.
-        pub hashes: Vec<u64>,
-    }
-
-    /// Replay a fixture and return the first tick whose hash disagrees, if any.
-    pub fn verify(f: &Fixture) -> Result<Sim, (u64, u64, u64)> {
-        let mut sim = Sim::new(f.seed);
-        for (k, &input) in f.inputs.iter().enumerate() {
-            sim.tick(input);
-            if let Some(&want) = f.hashes.get(k) {
-                let got = sim.hash();
-                if got != want {
-                    return Err((sim.ticks, got, want));
-                }
-            }
-        }
-        Ok(sim)
-    }
-}
+/// The acceptance test for the whole port: same input, same state, frame by frame (see the module):
+/// a recording of inputs, the initial state and per-tick hashes or field values, replayed and checked
+/// tick by tick, with the first mismatch said in one line.
+pub mod replay;
 
 /// The worked example from `docs/EXAMPLE.md`: three functions of the synthetic program that `./kit demo`
 /// generates, ported, with `tests/demo.rs` proving them bit-exact against the original's instructions.
