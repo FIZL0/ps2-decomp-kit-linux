@@ -82,6 +82,9 @@ def killed_owner(root: str, client: list[str]) -> None:
         return
     name = f'{pf.DISPLAY_PREFIX}{child.pid}'
     check(len(on(name)) >= 2, f'{name} runs while its owner lives (pids {on(name)}, X {line[1]})')
+    clients = [(pid, Path(argv[0]).name + (' (crashpad)' if 'crashpad' in ' '.join(argv) else ''))
+               for pid, _, argv, env in pf._my_procs() if argv and env.get('DISPLAY') == line[1]]
+    check(bool(clients), f'its client runs on {line[1]} ({len(clients)}: {clients[:6]})')
     os.kill(child.pid, signal.SIGKILL)
     child.wait()
     left = wait_gone(name)
@@ -90,7 +93,10 @@ def killed_owner(root: str, client: list[str]) -> None:
     def stray() -> list[tuple[int, str]]:
         return [(pid, Path(argv[0]).name + ('' if 'crashpad' not in ' '.join(argv) else ' (crashpad)'))
                 for pid, _, argv, env in pf._my_procs() if argv and env.get('DISPLAY') == line[1]]
-    check(bool(stray()), f'its client on {line[1]} outlives the owner until a sweep ({stray()})')
+    if client[0] == 'sleep':   # nothing ends a bare sleep but the sweep
+        check(bool(stray()), f'its client on {line[1]} outlives the owner until a sweep ({stray()})')
+    else:                      # a browser may end by itself once its X server is gone: either way is fine
+        print(f'info what of the browser is left on {line[1]} before a sweep: {stray() or "nothing"}', flush=True)
     pf.sweep_displays()
     deadline = time.monotonic() + 10
     while stray() and time.monotonic() < deadline:

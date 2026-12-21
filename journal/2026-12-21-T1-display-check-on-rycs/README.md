@@ -55,5 +55,14 @@ Status: done. Added one check file; no kit code changed.
 
 - An openmx gate killed midway was not done: it would disturb openmx's running gates, and openmx runs its
   own older kit copy, so it would test that copy, not this fix. The gate run above uses this kit's gate.
-- A real browser's crashpad handlers on the display: the client is `sleep` with that DISPLAY, which the
-  sweep finds the same way (by DISPLAY in its environment); no browser was started on rycs.
+
+## A real browser (`--browser`)
+
+- `done` refused to skip the browser check, so the script got `--browser`: part 1 again with rycs's
+  `/usr/bin/chromium` (own user-data-dir in a temp folder, `--ozone-platform=x11`) as the client.
+- Before the kill, `:201` had two `chrome_crashpad_handler` processes and the `linux-entra-sso` native host;
+  the chromium main process had already gone by then. After the owner's SIGKILL, weston and Xwayland
+  were gone and so were the crashpad handlers, by themselves, before any sweep; the sweep then found nothing.
+  The script reports that as an info line, not a check (a browser may end by itself; a bare `sleep` cannot).
+  First try had it as a check, which failed for that reason.
+- Final run on rycs, `python3 tests/check_display_real.py --browser`: all passed. Folder deleted.
