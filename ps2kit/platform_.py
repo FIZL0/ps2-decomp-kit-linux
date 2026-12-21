@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -419,6 +420,123 @@ def compositor_gtt_mib() -> dict[str, float]:
     return out
 
 
+DISPLAY_PREFIX = 'kit-display-'  # + the owner's pid: the weston socket name of a private display
+
+
+def _my_procs() -> list[tuple[int, int, list[str], dict[str, str]]]:
+    """(pid, parent pid, argv, environ) of this user's live processes, read from /proc (Linux)."""
+    out = []
+    for d in Path('/proc').iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            if d.stat().st_uid != os.getuid():
+                continue
+            state, ppid = (d / 'stat').read_text().rsplit(')', 1)[1].split()[:2]
+            if state == 'Z':
+                continue
+            argv = [a.decode(errors='replace') for a in (d / 'cmdline').read_bytes().split(b'\0') if a]
+            env = dict(e.decode(errors='replace').split('=', 1)
+                       for e in (d / 'environ').read_bytes().split(b'\0') if b'=' in e)
+        except (OSError, ValueError, IndexError):
+            continue
+        out.append((int(d.name), int(ppid), argv, env))
+    return out
+
+
+def _end_all(pids: list[int], grace: float = 5) -> None:
+    """SIGTERM each pid, then SIGKILL what is still alive after `grace` seconds."""
+    for pid in pids:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while (left := [p for p in pids if alive(p) and not _zombie(p)]) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    for pid in left:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def _zombie(pid: int) -> bool:
+    try:
+        return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] == 'Z'
+    except (OSError, IndexError):
+        return True
+
+
+def _display_pids(procs, name: str, x_display: str) -> list[int]:
+    """Pids serving or using private display `name`: its weston (by the exact `--socket=` argument), its
+    Xwayland and every client (by WAYLAND_DISPLAY / DISPLAY in their environment). Never a command-line search:
+    only an exact argv element or environment value counts, and never this process."""
+    return [pid for pid, _, argv, env in procs if pid != os.getpid() and (
+        f'--socket={name}' in argv or env.get('WAYLAND_DISPLAY') == name or
+        (x_display and env.get('DISPLAY') == x_display))]
+
+
+def sweep_displays() -> list[str]:
+    """End every private display whose owner is gone, with whatever still runs on it; returns their names.
+
+    B1 (2026-12-21): displays of killed runs piled up (weston, Xwayland and chromium's crashpad handlers on that
+    DISPLAY, twelve on one machine over 4-12 days). The owner is the pid in the socket name, and it started weston
+    and Xwayland itself, so a display is stale once neither server's parent is that pid any more (a reused pid
+    does not keep it alive). So a `PrivateDisplay(name=...)` must not take the `kit-display-` prefix itself."""
+    if not LINUX:
+        return []
+    procs = _my_procs()
+    owners: dict[str, bool] = {}     # display name -> its owner is still the parent of a server
+    xdisp: dict[str, str] = {}       # display name -> its X display, ':N'
+    for pid, ppid, argv, env in procs:
+        name = next((a.split('=', 1)[1] for a in argv if a.startswith(f'--socket={DISPLAY_PREFIX}')), None)
+        if name is None and env.get('WAYLAND_DISPLAY', '').startswith(DISPLAY_PREFIX):  # its Xwayland
+            name = env['WAYLAND_DISPLAY']
+            xdisp[name] = next((a for a in argv[1:] if a[:1] == ':' and a[1:].isdigit()), '')
+        if name is None or not name[len(DISPLAY_PREFIX):].isdigit():
+            continue
+        owners[name] = owners.get(name, False) or ppid == int(name[len(DISPLAY_PREFIX):])
+    stale = sorted(n for n, live in owners.items() if not live)
+    ending = {p for n in stale for p in _display_pids(procs, n, xdisp.get(n, ''))}
+    # Clients left on a private X display whose servers are already gone (crashpad handlers outlive their X
+    # connection): a DISPLAY in the kit's range with no live server holding its lock file.
+    served = {d for d in xdisp.values() if d}
+    parent = {pid: ppid for pid, ppid, _, _ in procs}
+    mine, p = set(), os.getpid()   # this process and its ancestors are never ended, whatever their DISPLAY
+    while p and p not in mine:
+        mine.add(p)
+        p = parent.get(p, 0)
+    ending -= mine
+    for pid, _, _, env in procs:
+        d = env.get('DISPLAY', '')
+        if pid not in mine and d[:1] == ':' and d[1:].isdigit() and int(d[1:]) >= DISPLAY_FIRST \
+                and d not in served and not _x_served(int(d[1:])):
+            ending.add(pid)
+            if d not in stale:
+                stale.append(d)
+    _end_all(sorted(ending))
+    return stale
+
+
+def _x_served(n: int) -> bool:
+    """Whether X display :n has a live server, by the pid in its lock file."""
+    try:
+        return alive(int(Path(f'/tmp/.X{n}-lock').read_text().strip()))
+    except (OSError, ValueError):
+        return False
+
+
+def _die_with_owner():
+    """A preexec_fn: the child gets SIGTERM when the thread that started it ends (PR_SET_PDEATHSIG), so even a
+    SIGKILLed owner takes its display with it. Enter the display from a thread that lives as long as its use."""
+    import ctypes
+    prctl = ctypes.CDLL(None, use_errno=True).prctl   # looked up here, in the parent: nothing is loaded after fork
+    owner = os.getpid()
+
+    def pre() -> None:
+        prctl(1, int(signal.SIGTERM), 0, 0, 0)   # PR_SET_PDEATHSIG
+        if os.getppid() != owner:                # the owner died before the prctl took
+            os._exit(1)
+    return pre
+
+
 class PrivateDisplay:
     """A headless weston with a rootful Xwayland in it: test windows land here, not on the desktop.
 
@@ -433,7 +551,8 @@ class PrivateDisplay:
 
     def __init__(self, size: str = '1920x1080', name: str = ''):
         self.size = size
-        self.name = name or f'kit-display-{os.getpid()}'
+        self.name = name or f'{DISPLAY_PREFIX}{os.getpid()}'
+        self.display = ''   # ':N' once Xwayland is up
         self.why = ''
         self.procs: list[subprocess.Popen] = []
         self.log = rt(f'{self.name}.log')
@@ -454,6 +573,8 @@ class PrivateDisplay:
         if not weston or not shutil.which('Xwayland'):
             self.why = 'weston or Xwayland is not installed (pacman -S weston xorg-xwayland)'
             return {}
+        sweep_displays()   # what killed runs left behind, before this one adds its own
+        die = _die_with_owner()
         w, h = self.size.split('x')
         bare = {k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET')}
         logf = open(self.log, 'wb')
@@ -461,7 +582,8 @@ class PrivateDisplay:
         self.procs.append(subprocess.Popen(
             [weston, '--backend=headless', '--renderer=gl', '--shell=kiosk', f'--socket={self.name}',
              f'--width={w}', f'--height={h}', '--idle-time=0'],
-            env=bare, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True))
+            env=bare, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True,
+            preexec_fn=die))
         sock = runtime_dir() / self.name
         deadline = time.monotonic() + 15
         while not sock.exists():
@@ -487,7 +609,7 @@ class PrivateDisplay:
             x = subprocess.Popen(
                 ['Xwayland', f':{n}', '-geometry', self.size, '-noreset', '-nolisten', 'tcp'],
                 env={**bare, 'WAYLAND_DISPLAY': self.name}, stdin=subprocess.DEVNULL, stdout=logf,
-                stderr=subprocess.STDOUT, start_new_session=True)
+                stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=die)
             self.procs.append(x)
             while not Path(f'/tmp/.X11-unix/X{n}').exists() and x.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.05)
@@ -506,9 +628,13 @@ class PrivateDisplay:
             self.why = f'Xwayland did not come up (log {self.log})'
             self.__exit__()
             return {}
-        return {'DISPLAY': f':{n}', 'WAYLAND_DISPLAY': None}
+        self.display = f':{n}'
+        return {'DISPLAY': self.display, 'WAYLAND_DISPLAY': None}
 
     def __exit__(self, *_) -> None:
+        if self.procs and LINUX:   # clients the run left on it first (crashpad handlers do not end with their X)
+            ours = {p.pid for p in self.procs}
+            _end_all([p for p in _display_pids(_my_procs(), self.name, self.display) if p not in ours])
         for p in reversed(self.procs):
             if p.poll() is None:
                 p.terminate()
