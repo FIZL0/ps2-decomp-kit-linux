@@ -38,6 +38,13 @@
 - My first powf inputs (x up to 2^14, |y| < 16) overflowed, and `sce::powf` panics on that by design. I narrowed
   them to 1/8 ≤ x < 16 and |y| < 8.
 
+## Review
+- The spec review found no gaps. After it I added `<f32>::sin`-style calls to the scan and widened the expf
+  inputs to |x| < 256 (past overflow and underflow), then re-pinned and re-ran all three targets: pass.
+- Known holes in the scan, left as they are: a `//` inside a string literal hides the rest of that line,
+  `/* */` comments are not skipped, and a call through a type alias is missed. The cross-target hashes
+  still catch any host libm call that changes bits.
+
 ## Not verified
 - Real aarch64 hardware: I ran it under qemu user emulation, which runs the same aarch64 binary but
   emulates its float instructions in software. I don't know of a qemu float mismatch that would hide a difference, but I didn't check this on an

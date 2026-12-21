@@ -159,7 +159,7 @@ fn positive(b: &mut Bits) -> f32 {
     b.float(1, 254, false)
 }
 fn exp_arg(b: &mut Bits) -> f32 {
-    b.float(100, 132, true) // |x| < 64: no overflow
+    b.float(100, 134, true) // |x| < 256: past expf's overflow (~88.7) and underflow (~-103.9)
 }
 fn pow_args(b: &mut Bits) -> (f32, f32) {
     // 1/8 <= x < 16 and |y| < 8: no overflow, which sce::powf refuses rather than guess
@@ -179,7 +179,7 @@ fn the_games_libm_gives_the_same_bits_everywhere() {
         ("libm::acosf", sweep1(15, unit, libm::acosf), 0xccc3_0d36_835c_c400),
         ("libm::atanf", sweep1(16, wide, libm::atanf), 0x823a_8461_3098_9c72),
         ("libm::atan2f", sweep2(17, atan2_args, libm::atan2f), 0x484f_ea50_d001_a471),
-        ("libm::expf", sweep1(18, exp_arg, libm::expf), 0x50a9_e69e_c2c8_01f0),
+        ("libm::expf", sweep1(18, exp_arg, libm::expf), 0x4675_d3a2_3461_b46f),
         ("libm::logf", sweep1(19, positive, libm::logf), 0x973b_6556_4b6e_0eac),
         ("libm::powf", sweep2(20, pow_args, libm::powf), 0xcdfb_340b_78ca_6959),
         ("libm::sqrtf", sweep1(21, positive, libm::sqrtf), 0x4c26_4b40_4982_af8a),
@@ -221,7 +221,8 @@ fn host_libm_calls(text: &str) -> Vec<String> {
                     pat.ends_with('(') || !next.is_some_and(|c| c.is_alphanumeric() || c == '_')
                 })
             };
-            if hit(&method) || hit(&path32) || hit(&path64) {
+            let qualified = format!(">::{name}"); // `<f32>::sin`
+            if hit(&method) || hit(&path32) || hit(&path64) || hit(&qualified) {
                 found.push(format!("{}: {}", n + 1, line.trim()));
             }
         }
@@ -234,6 +235,7 @@ fn the_source_check_finds_host_transcendentals() {
     assert_eq!(host_libm_calls("let y = x.sin();").len(), 1);
     assert_eq!(host_libm_calls("let y = f32::atan2(a, b);").len(), 1);
     assert_eq!(host_libm_calls("let y = a.mul_add(b, c);").len(), 1);
+    assert_eq!(host_libm_calls("let y = <f32>::exp(x);").len(), 1);
     assert!(host_libm_calls("let y = ps2_float::libm::sinf(x);").is_empty());
     assert!(host_libm_calls("let y = libm::atan2f(a, b); let r = v.sqrt();").is_empty());
     assert!(host_libm_calls("/// never `f32::sin(x)`").is_empty());
