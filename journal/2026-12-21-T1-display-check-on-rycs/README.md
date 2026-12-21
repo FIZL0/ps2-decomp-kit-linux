@@ -36,8 +36,24 @@ Status: done. Added one check file; no kit code changed.
   signal only. The sweep reaches openmx only when openmx takes a newer kit.
 - Not filed as a change: openmx is another project, and nobody asked for a change there.
 
+## The gate run (after the spec review asked for it)
+
+- On rycs, in a throwaway `/tmp/kit-t1-gate` (this branch's `kit`, `ps2kit`, `tests` by `git archive HEAD`,
+  a git repo, `kit.toml` `[build] test = "sh -c 'sleep 300'"`, `gate.toml` `[display] private = true`):
+  - `./kit check --no-gate` (pid 517393) started `kit-display-517393` and Xwayland `:205`; the test command
+    ran on `:205`.
+  - `kill -9` of the gate: 5 s later no weston on `kit-display-517393` and no Xwayland `:205`. The test
+    command (sleep, nothing ties it to the gate) still ran, as expected.
+  - A second `./kit check --no-gate`: its sweep ended that test command within 5 s. Killed too: its weston
+    was gone 5 s later; a last sweep ended its test command.
+  - The live openmx displays kept running; every remaining `kit-display` owner was alive afterwards.
+    The folder was deleted.
+- The script then got a check that the client really outlives the owner before the sweep (the review saw
+  that a client already gone would pass), and ran again on rycs from `git archive HEAD`: 7 of 7 passed.
+
 ## Not verified
 
-- A whole openmx gate run killed midway on rycs was not done. It would disturb openmx's running gates, and
-  openmx uses its own older kit copy anyway, so it would test that copy rather than this fix. The direct
-  check above covers the same behaviour with this repo's code and the real weston.
+- An openmx gate killed midway was not done: it would disturb openmx's running gates, and openmx runs its
+  own older kit copy, so it would test that copy, not this fix. The gate run above uses this kit's gate.
+- A real browser's crashpad handlers on the display: the client is `sleep` with that DISPLAY, which the
+  sweep finds the same way (by DISPLAY in its environment); no browser was started on rycs.
