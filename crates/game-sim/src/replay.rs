@@ -20,7 +20,9 @@
 //! Two things can be recorded per tick, and a recording may hold either or both:
 //!
 //! - a **hash**: [`Sim::hash`] after that tick. It sees every field but cannot say which one broke, so a
-//!   hash mismatch names only the tick. Hashes come from another build or machine of the port.
+//!   hash mismatch names only the tick. Hashes come from another build or machine of the port. A
+//!   [`Fixture`] may carry that build's per-tick dumps too ([`Fixture::of_port`], text form
+//!   [`dumps_to_text`]), and then [`verify`] names the first field that differs as well.
 //! - a **watch value**: one field of the state (`ball.vel.y`, a lane of a vector, or `rng`) and the
 //!   value it must hold after that tick, bit for bit. This is what you can read from the real game's
 //!   memory, and its mismatch names the field and both values.
@@ -41,7 +43,7 @@
 
 use std::fmt;
 
-use crate::hash::{self, Value};
+use crate::hash::{self, Difference, Dump, Value};
 use crate::{Input, Sim};
 
 /// One recorded session, the simple form: a seed, the inputs, and optionally every tick's hash.
@@ -54,23 +56,122 @@ pub struct Fixture {
     /// Optional: the expected [`Sim::hash`] per frame. Empty means "only the end state is checked",
     /// which is how a fixture starts life before the hashes are trustworthy.
     pub hashes: Vec<u64>,
+    /// Optional: the expected state per frame, every field ([`hash::per_tick_dumps`]; entry `k` is the
+    /// state after input `k`). With these, a tick that differs is reported with the first field that
+    /// does, as [`hash::first_divergence`] finds it. Their text form is [`dumps_to_text`].
+    pub dumps: Vec<Dump>,
 }
 
-/// Replay a fixture and return the first tick whose hash disagrees, if any, as
-/// `(tick, simulation's hash, recorded hash)`. [`run`] does the same for a [`Recording`] and says it in
-/// one line.
-pub fn verify(f: &Fixture) -> Result<Sim, (u64, u64, u64)> {
+impl Fixture {
+    /// A fixture with only hashes, as one started before per-tick dumps existed.
+    pub fn of_hashes(seed: u32, inputs: Vec<Input>, hashes: Vec<u64>) -> Fixture {
+        Fixture { seed, inputs, hashes, dumps: Vec::new() }
+    }
+
+    /// The port's own hashes and dumps for every tick: a fixture another build or machine checks against.
+    pub fn of_port(seed: u32, inputs: Vec<Input>) -> Fixture {
+        let hashes = hash::per_tick(seed, &inputs);
+        let dumps = hash::per_tick_dumps(seed, &inputs);
+        Fixture { seed, inputs, hashes, dumps }
+    }
+}
+
+/// The first tick at which a [`Fixture`] and the simulation disagree. Its `Display` is one line:
+/// `tick 5: ball.vel.y: 0x… | other: 0x…`, the simulation's value first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Divergence {
+    /// 1-based, as [`Sim::ticks`] counts.
+    pub tick: u64,
+    /// The simulation's hash after that tick.
+    pub got: u64,
+    /// The fixture's hash for that tick (from `hashes`, else from that tick's dump).
+    pub want: u64,
+    /// The first field that differs, when the fixture has a dump for that tick; `None` when it has
+    /// only the hash, which cannot say which field broke.
+    pub field: Option<Difference>,
+}
+
+impl fmt::Display for Divergence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.field {
+            Some(d) => write!(f, "tick {}: {d}", self.tick),
+            None => write!(f, "tick {}: hash {:#018x} vs {:#018x} (no dump for this tick)", self.tick, self.got, self.want),
+        }
+    }
+}
+
+/// Replay a fixture and return the first tick whose hash or dump disagrees, if any, with the first
+/// field that differs when the fixture has that tick's dump. Ticks past the end of `hashes` and
+/// `dumps` are not checked. [`run`] does the same for a [`Recording`] (hashes only) and says it in one
+/// line.
+pub fn verify(f: &Fixture) -> Result<Sim, Divergence> {
     let mut sim = Sim::new(f.seed);
     for (k, &input) in f.inputs.iter().enumerate() {
         sim.tick(input);
-        if let Some(&want) = f.hashes.get(k) {
-            let got = sim.hash();
-            if got != want {
-                return Err((sim.ticks, got, want));
+        let recorded = f.hashes.get(k);
+        let dump = f.dumps.get(k);
+        if recorded.is_none() && dump.is_none() {
+            continue;
+        }
+        let got = sim.hash();
+        let hash_differs = recorded.is_some_and(|&want| want != got);
+        let field = match dump {
+            Some(want) => {
+                // the same report hash::first_divergence gives, from the state already at hand
+                let have = hash::dump(&sim);
+                (hash_differs || have != *want).then(|| {
+                    have.first_difference(want).unwrap_or_else(|| Difference {
+                        // every field matches but the recorded hash does not
+                        path: "hash".to_string(),
+                        other_path: None,
+                        a: Some(Value::U64(got)),
+                        b: Some(Value::U64(recorded.copied().unwrap_or(want.hash))),
+                    })
+                })
             }
+            None => None,
+        };
+        if hash_differs || field.is_some() {
+            let want = recorded.copied().or(dump.map(|d| d.hash)).unwrap_or(got);
+            return Err(Divergence { tick: sim.ticks, got, want, field });
         }
     }
     Ok(sim)
+}
+
+/// Per-tick dumps as one text, each [`Dump::to_text`] in tick order (each ends on its `hash = ` line).
+/// [`dumps_from_text`] reads it back.
+pub fn dumps_to_text(dumps: &[Dump]) -> String {
+    dumps.iter().map(Dump::to_text).collect()
+}
+
+/// Reads what [`dumps_to_text`] wrote: a new dump starts after each `hash = ` line. Errors name the
+/// line, counted in the whole text.
+pub fn dumps_from_text(text: &str) -> Result<Vec<Dump>, String> {
+    let mut dumps = Vec::new();
+    let (mut chunk, mut first) = (String::new(), 1);
+    for (n, line) in text.lines().enumerate() {
+        chunk.push_str(line);
+        chunk.push('\n');
+        if line.trim_start().starts_with("hash = ") {
+            let d = Dump::from_text(&chunk).map_err(|e| renumber(&e, first - 1))?;
+            dumps.push(d);
+            chunk.clear();
+            first = n + 2;
+        }
+    }
+    if !chunk.trim().is_empty() {
+        return Err(format!("line {first}: a dump with no `hash = ` line"));
+    }
+    Ok(dumps)
+}
+
+/// `line N: …` from one dump's text, as a line of the whole text that starts `offset` lines later.
+fn renumber(e: &str, offset: usize) -> String {
+    e.strip_prefix("line ")
+        .and_then(|r| r.split_once(':'))
+        .and_then(|(n, rest)| Some(format!("line {}:{rest}", n.parse::<usize>().ok()? + offset)))
+        .unwrap_or_else(|| e.to_string())
 }
 
 /// One field's recorded value at one tick.

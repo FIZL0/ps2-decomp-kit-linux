@@ -69,7 +69,7 @@ fn per_tick_hashes_feed_a_replay_fixture() {
     let hashes = hash::per_tick(9, &inputs);
     assert_eq!(hashes.len(), 30);
     assert_eq!(hashes[29], run(9, 30).hash());
-    let f = game_sim::replay::Fixture { seed: 9, inputs, hashes };
+    let f = game_sim::replay::Fixture::of_hashes(9, inputs, hashes);
     assert!(game_sim::replay::verify(&f).is_ok());
 }
 
