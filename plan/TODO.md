@@ -53,7 +53,6 @@ build. Do them in order; inside a later phase, tasks that touch different files 
 
 ### Phase 4 — the arithmetic, before any ported math
 
-- [ ] **F3** VU0 macro mode: the ops the game actually uses (`vmul`, `vadd`, `vmadd`, `vmula`, `vdiv`, `vsqrt`, `vrsqrt`, the clipping and min/max ones), with VU0's own rounding and its flag behaviour. Take the list from the disassembly rather than implementing the whole ISA; add what ps2-float lacks there (test, tagged release, tag bumped here) | files: src/vu.rs | test: ps2-float tests/vu.rs | journal: f3-vu0
 - [ ] **F4**  The game's own transcendentals: whatever `sinf`, `cosf`, `atan2f`, `sqrtf` and `powf` the disc links. They are rarely the standard library's, and a port that calls the host's `sin` will differ in the last bits of every angle. ps2-float's `libm` is the SDK's fdlibm (`libm::sce` one game's variants): check them against the oracle over the full input range, and port the disc's own into ps2-float where they differ | files: src/libm.rs, research/oracle.txt | after: O1 | test: crates/kit-oracle/tests/game.rs | journal: f4-libm
 - [ ] **F5**  The matrix and quaternion helpers the game uses for bones and cameras, built on F1–F3 with the same op order as the original (the order changes the last bits) | files: crates/game-sim/src/math.rs | after: F3 | test: crates/game-sim/tests/math.rs | journal: f5-matrix
 
@@ -93,6 +92,7 @@ half-ported ones, and it is the first time the port is worth running.
 ### Follow-ups
 
 - [ ] **F6** (follow-up, normal) Replay harness names the field: when replay::verify finds a tick whose hash differs from the fixture, it reports only the tick. Let a fixture carry per-tick dumps (game_sim::hash::Dump text, from hash::per_tick_dumps) and have verify return hash::first_divergence's tick and field. Check: cargo test -p game-sim --test replay shows a fixture with one changed bit failing at the right tick, naming the field. | files: crates/game-sim/src/replay.rs, crates/game-sim/tests/replay.rs | after: A1 — also check what A1 skipped: hash tests on aarch64 and wasm32: targets are installed but this machine has no qemu-aarch64, wasmtime or wasmer to execute their binaries
+- [ ] **C6** (follow-up, low) ps2-oracle's VU0 interpreter (FIZL0/ps2-oracle src/vu0.rs) does vmax/vmini through fpu::max on clamped and flushed operands, unlike PCSX2, which compares raw bit patterns (denormals and Inf patterns come back unchanged), and keeps flag logic of its own: switch it to ps2-float 0.4's vu::max/vu::mini and check its MAC/status/clip flags against vu::Flags; release ps2-oracle and bump the tag here. Check: ps2-oracle cargo test with a test that a denormal input to vmax comes back unchanged, then cargo test --workspace here. | files: crates/kit-oracle/Cargo.toml, Cargo.lock
 
 
 ### Stretch

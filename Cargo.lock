@@ -20,13 +20,13 @@ dependencies = [
 
 [[package]]
 name = "ps2-float"
-version = "0.3.2"
-source = "git+https://github.com/FIZL0/ps2-float?tag=v0.3.2#d45a75da133714cf35e28ba448277ed3fd765896"
+version = "0.4.0"
+source = "git+https://github.com/FIZL0/ps2-float?tag=v0.4.0#2133b4fd48221790896d86c4e2117beeefb78805"
 
 [[package]]
 name = "ps2-oracle"
-version = "0.1.5"
-source = "git+https://github.com/FIZL0/ps2-oracle?tag=v0.1.5#7411d17b632131546153e381ff9b76b7d9b1e8b4"
+version = "0.1.6"
+source = "git+https://github.com/FIZL0/ps2-oracle?tag=v0.1.6#59914f3445aa89665dc2e29314f0bfb8a52bdb0d"
 dependencies = [
  "ps2-float",
 ]
