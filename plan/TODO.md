@@ -58,7 +58,6 @@ build. Do them in order; inside a later phase, tasks that touch different files 
 
 - [ ] **F1** The EE FPU (our `ps2-float` library, FIZL0/ps2-float — already ported; check it against this game, fix it there with a test and a tagged release, bump the tag here): add, sub, mul, div, sqrt with the PS2's rules — round toward zero, no denormals (flushed), no NaN or infinity (clamped to the largest magnitude), and the smaller addend masked to the exponent difference minus one guard bit. Port physics before this and you will not know which of the two is wrong | files: src/fpu.rs | test: ps2-float tests/fpu.rs | journal: f1-ee-fpu
 - [ ] **F2** `madd.s`/`msub.s` and the accumulator: the product is truncated before the add, so a multiply-add is *not* a multiply then an add. Most of a PS2 game's vector math goes through these, so a wrong one shows up as a tiny drift that takes days to find (ps2-float has them; check, and fix there if this game disagrees) | files: src/fpu.rs | test: ps2-float tests/fpu.rs | journal: f1-ee-fpu
-- [ ] **F3** VU0 macro mode: the ops the game actually uses (`vmul`, `vadd`, `vmadd`, `vmula`, `vdiv`, `vsqrt`, `vrsqrt`, the clipping and min/max ones), with VU0's own rounding and its flag behaviour. Take the list from the disassembly rather than implementing the whole ISA; add what ps2-float lacks there (test, tagged release, tag bumped here) | files: src/vu.rs | test: ps2-float tests/vu.rs | journal: f3-vu0
 - [ ] **F4**  The game's own transcendentals: whatever `sinf`, `cosf`, `atan2f`, `sqrtf` and `powf` the disc links. They are rarely the standard library's, and a port that calls the host's `sin` will differ in the last bits of every angle. ps2-float's `libm` is the SDK's fdlibm (`libm::sce` one game's variants): check them against the oracle over the full input range, and port the disc's own into ps2-float where they differ | files: src/libm.rs, research/oracle.txt | after: O1 | test: crates/kit-oracle/tests/game.rs | journal: f4-libm
 - [ ] **F5**  The matrix and quaternion helpers the game uses for bones and cameras, built on F1–F3 with the same op order as the original (the order changes the last bits) | files: crates/game-sim/src/math.rs | after: F3 | test: crates/game-sim/tests/math.rs | journal: f5-matrix
 
@@ -95,6 +94,11 @@ half-ported ones, and it is the first time the port is worth running.
 
 - [ ] **V1**  Load the game's models and textures well enough to draw one actor and the world it stands in, from the user's disc at runtime. Rendering only has to look right, so stop at "recognisably the same scene" and move on | files: crates/game-sim/src/** | after: D5 | test: a screenshot comparison by eye against `./kit shot | journal: v1-first-draw
 - [ ] **V2**  Side-by-side screenshots: the same moment in the original and in the port, from the same save state, in `context/shots/`, with the differences listed. Do this once a subsystem lands, not once at the end → context/shots/ | after: V1 | test: none (by eye) | journal: v2-side-by-side
+
+### Follow-ups
+
+- [ ] **C6** (follow-up, low) ps2-oracle's VU0 interpreter (FIZL0/ps2-oracle src/vu0.rs) does vmax/vmini through fpu::max on clamped and flushed operands, unlike PCSX2, which compares raw bit patterns (denormals and Inf patterns come back unchanged), and keeps flag logic of its own: switch it to ps2-float 0.4's vu::max/vu::mini and check its MAC/status/clip flags against vu::Flags; release ps2-oracle and bump the tag here. Check: ps2-oracle cargo test with a test that a denormal input to vmax comes back unchanged, then cargo test --workspace here. | files: crates/kit-oracle/Cargo.toml, Cargo.lock
+
 
 ### Stretch
 
