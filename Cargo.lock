@@ -25,8 +25,8 @@ source = "git+https://github.com/FIZL0/ps2-float?tag=v0.4.0#2133b4fd48221790896d
 
 [[package]]
 name = "ps2-oracle"
-version = "0.1.6"
-source = "git+https://github.com/FIZL0/ps2-oracle?tag=v0.1.6#59914f3445aa89665dc2e29314f0bfb8a52bdb0d"
+version = "0.1.7"
+source = "git+https://github.com/FIZL0/ps2-oracle?tag=v0.1.7#a99c18906f7406c2278191b90848907237aa686f"
 dependencies = [
  "ps2-float",
 ]

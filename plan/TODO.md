@@ -92,7 +92,6 @@ half-ported ones, and it is the first time the port is worth running.
 ### Follow-ups
 
 - [ ] **F6** (follow-up, normal) Replay harness names the field: when replay::verify finds a tick whose hash differs from the fixture, it reports only the tick. Let a fixture carry per-tick dumps (game_sim::hash::Dump text, from hash::per_tick_dumps) and have verify return hash::first_divergence's tick and field. Check: cargo test -p game-sim --test replay shows a fixture with one changed bit failing at the right tick, naming the field. | files: crates/game-sim/src/replay.rs, crates/game-sim/tests/replay.rs | after: A1 — also check what A1 skipped: hash tests on aarch64 and wasm32: targets are installed but this machine has no qemu-aarch64, wasmtime or wasmer to execute their binaries
-- [ ] **C6** (follow-up, low) ps2-oracle's VU0 interpreter (FIZL0/ps2-oracle src/vu0.rs) does vmax/vmini through fpu::max on clamped and flushed operands, unlike PCSX2, which compares raw bit patterns (denormals and Inf patterns come back unchanged), and keeps flag logic of its own: switch it to ps2-float 0.4's vu::max/vu::mini and check its MAC/status/clip flags against vu::Flags; release ps2-oracle and bump the tag here. Check: ps2-oracle cargo test with a test that a denormal input to vmax comes back unchanged, then cargo test --workspace here. | files: crates/kit-oracle/Cargo.toml, Cargo.lock
 
 
 ### Stretch
