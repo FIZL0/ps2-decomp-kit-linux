@@ -60,7 +60,6 @@ build. Do them in order; inside a later phase, tasks that touch different files 
 
 - [ ] **O1**  The oracle, against one trivial function: `./kit oracle` interprets the real code from a RAM dump and calls it with your arguments. Prove it on something with an obvious answer first (a clamp, a distance, a table lookup) so the interpreter is a tool rather than a suspect. Add any unknown opcode it panics on to our ps2-oracle library (FIZL0/ps2-oracle: a test, a tagged release, the tag bumped in crates/kit-oracle/Cargo.toml) | files: crates/kit-oracle/**, research/oracle.txt | after: R1 | test: crates/kit-oracle/tests/basics.rs | journal: o1-oracle
 - [ ] **O2**  Oracle coverage for the arithmetic of F1–F4: run each ported op against the real code over ≥10k generated inputs, including the awkward ones (zero, denormals, the largest magnitudes, equal exponents, exponent differences of 24 and over); a disagreement is fixed in ps2-float and released | files: crates/kit-oracle/tests/**, research/oracle.txt | after: O1 | test: crates/kit-oracle/tests/float.rs | journal: o2-float-oracle
-- [ ] **A3**  Make the hash platform-independent and prove it: the same fixture hashes identically on x86-64 and on aarch64 (and on wasm32 if this port will run in a browser). Transcendentals go through the game's own `libm`, never the host's | files: crates/game-sim/tests/platforms.rs | after: A2 | test: crates/game-sim/tests/platforms.rs | journal: a3-platforms
 
 ### Phase 6 — input, the game's own way
 
