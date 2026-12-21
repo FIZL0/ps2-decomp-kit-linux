@@ -94,6 +94,11 @@ half-ported ones, and it is the first time the port is worth running.
 - [ ] **V1**  Load the game's models and textures well enough to draw one actor and the world it stands in, from the user's disc at runtime. Rendering only has to look right, so stop at "recognisably the same scene" and move on | files: crates/game-sim/src/** | after: D5 | test: a screenshot comparison by eye against `./kit shot | journal: v1-first-draw
 - [ ] **V2**  Side-by-side screenshots: the same moment in the original and in the port, from the same save state, in `context/shots/`, with the differences listed. Do this once a subsystem lands, not once at the end → context/shots/ | after: V1 | test: none (by eye) | journal: v2-side-by-side
 
+### Follow-ups
+
+- [ ] **F6** (follow-up, normal) Replay harness names the field: when replay::verify finds a tick whose hash differs from the fixture, it reports only the tick. Let a fixture carry per-tick dumps (game_sim::hash::Dump text, from hash::per_tick_dumps) and have verify return hash::first_divergence's tick and field. Check: cargo test -p game-sim --test replay shows a fixture with one changed bit failing at the right tick, naming the field. | files: crates/game-sim/src/replay.rs, crates/game-sim/tests/replay.rs | after: A1
+
+
 ### Stretch
 
 Worth doing, not worth blocking on. Nothing here is picked up by an unattended run.

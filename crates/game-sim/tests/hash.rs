@@ -94,6 +94,12 @@ fn first_divergence_names_the_tick_and_the_field() {
     let (tick, d) = hash::first_divergence(2, &inputs, &recorded).unwrap();
     assert_eq!((tick, d.path.as_str()), (17, "ball.vel"));
 
+    // a field that differs is found even when the recorded hash line was left matching
+    let mut stale = hash::per_tick_dumps(2, &inputs);
+    stale[4].fields[1].value = Value::U32(99);
+    let (tick, d) = hash::first_divergence(2, &inputs, &stale).unwrap();
+    assert_eq!((tick, d.path.as_str()), (5, "rng"));
+
     // a different seed differs at the first tick, in `rng`
     let (tick, d) = hash::first_divergence(4, &inputs, &recorded).unwrap();
     assert_eq!((tick, d.path.as_str()), (1, "rng"));

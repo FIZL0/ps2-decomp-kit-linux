@@ -335,14 +335,15 @@ pub fn per_tick_dumps(seed: u32, inputs: &[Input]) -> Vec<Dump> {
 
 /// Replay `inputs` from `seed` against per-tick dumps recorded elsewhere (another machine, another
 /// build, a state read from the real game) and return the first tick (1-based, as [`Sim::ticks`]
-/// counts) whose state differs, with the first field that does. Ticks past the end of `expected` are
-/// not compared. `None`: every recorded tick matched.
+/// counts) whose state differs, with the first field that does. Every field is compared each tick,
+/// and the recorded hash too. Only ticks that both `inputs` and `expected` cover are compared: ticks
+/// past the end of either are not. `None`: every compared tick matched.
 pub fn first_divergence(seed: u32, inputs: &[Input], expected: &[Dump]) -> Option<(u64, Difference)> {
     let mut sim = Sim::new(seed);
     for (k, (&i, want)) in inputs.iter().zip(expected).enumerate() {
         sim.tick(i);
-        if sim.hash() != want.hash {
-            let got = dump(&sim);
+        let got = dump(&sim);
+        if got != *want {
             let d = got.first_difference(want).unwrap_or_else(|| Difference {
                 // every field matches but the recorded hash does not: the dump's hash line was edited
                 path: "hash".to_string(),
