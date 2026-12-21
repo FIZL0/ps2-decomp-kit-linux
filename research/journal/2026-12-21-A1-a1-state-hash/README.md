@@ -22,5 +22,5 @@ One idea was dropped. The first version of `first_divergence` ran two `Sim` valu
 
 ## Not verified
 
-- The hashes matching on aarch64 and wasm32. This machine is x86-64 only, and no cross targets were run. The code uses only integers (FNV, `to_le_bytes`, float bits), as the old hash did, so it adds no new platform dependence. This is still unchecked.
+- The hashes matching on aarch64 and wasm32. These targets are installed here, but nothing can run their binaries (no qemu-aarch64, no wasmtime or wasmer). What was checked instead: `cargo test -p game-sim --target i686-unknown-linux-musl --lib --test hash` passes (2 + 11), so the pinned hash and every test hold on 32-bit x86 too. The code uses only integers (FNV, `to_le_bytes`, float bits), as the old hash did, so it adds no new platform dependence.
 - Comparing against the real game's state. There is no disc or capture yet. That needs the frame counter and capture tasks. The dump format is ready for it, but nothing reads the real game's RAM into a `Dump` yet.
