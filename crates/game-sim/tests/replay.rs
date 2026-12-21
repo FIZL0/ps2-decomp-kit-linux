@@ -344,6 +344,7 @@ fn a_dump_past_the_last_input_is_a_mismatch() {
     let f = Fixture::of_port(7, vec![Input::default(); 4]);
     let mut rec = Recording::from(&f);
     rec.inputs.pop();
+    rec.hashes.clear(); // the dump of tick 4 alone is past the end
     let m = err(&rec);
     assert_eq!(m.what, Problem::PastTheEnd { ticks: 3 });
 }
