@@ -54,6 +54,30 @@ COMPRESSED = {
 }
 
 
+SCAN_BYTES = 256 << 10     # enough to judge a file; a disc has 1500 of them and the scan is pure Python
+ARCHIVE_MAGIC = (b'AFS\x00', b'PACK', b'CPK ', b'PK\x03\x04', b'BIGF', b'ARC\x00')
+
+
+def _offset_table(head: bytes, size: int) -> bool:
+    """A count N, then N ascending u32 offsets that all fall inside the file: the commonest home-made archive.
+
+    Two layouts: `N, off0, off1…` and `off0, off1…` where off0 is itself the table's end. Needs at least
+    four entries, so a lone header field cannot pass for one.
+    """
+    if len(head) < 32:
+        return False
+    words = struct.unpack_from(f'<{min(len(head) // 4, 4096)}I', head)
+    # (first offset word, entry count): after a count word, or the table starts at 0 and its first offset is its own end
+    for start, n in ((1, words[0]), (0, words[0] // 4)):
+        if not 4 <= n <= 4000 or start + n > len(words):
+            continue
+        offs = words[start:start + n]
+        if (all(a <= b for a, b in zip(offs, offs[1:])) and offs[-1] < size
+                and offs[0] >= (start + n) * 4):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class Entry:
     """One name in the disc's directory tree. `lba` is in 2048-byte logical sectors, whatever the rip's stride."""
@@ -230,6 +254,34 @@ class Disc:
             raise DiscError('not on this disc: ' + ', '.join(sorted(unmatched)))
         return out
 
+    def kind(self, e: Entry) -> str:
+        """What a file looks like, from its first 256 KB: 'elf', 'code', 'archive', 'media' or 'data'.
+
+        * `elf`     starts with the ELF magic: the boot program or an IRX driver module.
+        * `code`    no ELF header, but opcodes, stack prologues and `jal`s that land inside the file itself:
+                    an overlay (`./kit elf --scan` gives its load address).
+        * `archive` one container holding many files: a known magic (AFS, PACK, CPK, zip) or an offset table
+                    (a count, then ascending offsets inside the file) at the start.
+        * `media`   video, audio or images by extension; never scanned.
+        * `data`    anything else.
+        A guess, and the listing says so in its footer. `code` is the opcode heuristic of `./kit elf --scan`
+        (at least 8 KB, mostly valid MIPS opcodes, `jal`s into the file's own range), not a size test.
+        """
+        ext = os.path.splitext(e.path)[1].upper()
+        head = b''.join(self._stream(e.lba, min(e.size, SCAN_BYTES)))
+        if head[:4] == b'\x7fELF':
+            return 'elf'
+        from ps2kit import elf as ELF
+        if ext in ELF.MEDIA_EXT:
+            return 'media'
+        if head[:4] in ARCHIVE_MAGIC or _offset_table(head, e.size):
+            return 'archive'
+        if e.size >= 0x2000:
+            cand = ELF.scan_blob(e.path, head, e.size)
+            if cand.valid > 0.6 and cand.jals > 8:
+                return 'code'
+        return 'data'
+
     def close(self) -> None:
         f = getattr(self, '_f', None)
         if f and not f.closed:
@@ -300,7 +352,9 @@ def open_disc(path=None) -> Disc:
 DOC = """Unpack the disc image into the private context/ directory.
 
   ./kit extract                        everything, into context/iso
-  ./kit extract --list                 just show what is on the disc
+  ./kit extract --list                 the whole tree with sizes, and a guess at each file's kind
+                                       (elf, code, archive, media, data)
+  ./kit extract DATA/GAME.BIN SYSTEM.CNF    just these (same as --only)
   ./kit extract --only DATA/ --only SYSTEM.CNF
   ./kit extract --only '*.IRX'         globs, directory prefixes and exact paths all work
 
@@ -311,6 +365,7 @@ address you write down afterwards depends on having extracted the right region's
 def cmd_extract(argv: list[str]) -> int:
     ap = _parser()
     args = ap.parse_args(argv)
+    args.only = (args.only or []) + args.paths
     c = cfg()
     disc_path = Path(args.iso) if args.iso else c.need_iso()
     out = Path(args.out) if args.out else c.ctx('iso')
@@ -339,6 +394,7 @@ def _parser():
     """Argument parsing that never touches kit.toml, so `--help` works before the game is configured."""
     from ps2kit.cli import parser
     ap = parser('extract', DOC)
+    ap.add_argument('paths', nargs='*', metavar='PATH', help='files to extract: same as --only')
     ap.add_argument('--only', action='append', metavar='PATH',
                     help='extract just these (repeatable): exact path, directory prefix, or glob')
     ap.add_argument('--list', action='store_true', help='list the disc instead of extracting')
@@ -369,15 +425,26 @@ def _check_serial(d: Disc, c, any_serial: bool) -> Boot:
 
 def _print_listing(d: Disc, files: list[Entry], limit: int, c) -> int:
     print(f'{d.path.name}  ({d.stride}-byte sectors)  volume {d.label!r}  {system_cnf(d)}')
-    print(f'{len(files)} files, {_mb(sum(e.size for e in files))}')
-    print('     LBA        bytes  path')
+    kinds = {e.path: d.kind(e) for e in files}
+    tally = {k: sum(1 for v in kinds.values() if v == k) for k in ('elf', 'code', 'archive', 'media', 'data')}
+    print(f'{len(files)} files, {_mb(sum(e.size for e in files))}  ('
+          + ', '.join(f'{n} {k}' for k, n in tally.items() if n) + ')')
+    print('     LBA        bytes  kind     path')
     for e in files[:limit]:
-        print(e)
+        print(_row(e, kinds[e.path]))
     if len(files) > limit:
         index = c.ctx('iso.index.txt')
-        index.write_text('\n'.join(str(e) for e in d.list(dirs=True)) + '\n', encoding='utf-8')
+        every = d.list(dirs=True)
+        index.write_text('\n'.join(_row(e, '' if e.is_dir else kinds.get(e.path) or d.kind(e)) for e in every) + '\n',
+                         encoding='utf-8')
         print(f'… {len(files) - limit} more (--limit N, or read the full listing: {_rel(index, c)})')
+    print('kinds are guesses from the first 256 KB: elf = ELF magic; code = MIPS opcodes + self-calls (an overlay);\n'
+          'archive = known magic or an offset table; media = by extension; data = the rest')
     return 0
+
+
+def _row(e: Entry, kind: str) -> str:
+    return f'{e.lba:8d}  {e.size:10d}  {kind:<7}  {e.path}' + ('/' if e.is_dir else '')
 
 
 def _ticker(total: int):

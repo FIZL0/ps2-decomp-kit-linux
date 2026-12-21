@@ -317,6 +317,30 @@ def _():
     assert not (c.root / 'context' / 'iso').exists(), '--list must not write the extraction directory'
 
 
+@check('the listing names each file as elf, code, archive, media or data; the boot ELF is as long as its record')
+def _():
+    table = struct.pack('<5I', 4, 24, 100, 200, 300) + bytes(400)       # a count, 4 offsets, then payload
+    files = dict(DISC_FILES)
+    files.update({'OVL.BIN': code_blob(0x300000, 0x4000), 'PACK.DAT': table,
+                  'MOVIE.PSS': noise_blob(5000), 'NOISE.BIN': noise_blob(5000)})
+    path = build_iso(WORK / 'iso' / 'kinds.iso', files=files)
+    c = use_cfg(FakeCfg(WORK / 'kinds'))
+    c.iso = path
+    rc, text, _ = out_of(DISC.cmd_extract, ['--list'])
+    kinds = {line.split()[-1]: line.split()[-2] for line in text.splitlines()
+             if len(line.split()) == 4 and line.split()[0].isdigit() and line.split()[1].isdigit()}
+    assert rc == 0 and kinds == {'SLUS_123.45': 'elf', 'OVL.BIN': 'code', 'PACK.DAT': 'archive',
+                                 'MOVIE.PSS': 'media', 'NOISE.BIN': 'data', 'SYSTEM.CNF': 'data',
+                                 'DATA/GAME.BIN': 'data', 'DATA/LEVEL1.DAT': 'data'}, (kinds, text)
+    dest = WORK / 'kinds' / 'out'
+    rc, text, _ = out_of(DISC.cmd_extract, ['--out', str(dest), 'SLUS_123.45'])   # a path, no --only
+    with DISC.Disc(path) as d:
+        rec = d.find(DISC.system_cnf(d).elf)
+    assert rc == 0 and 'done: 1 files' in text, text
+    assert (dest / 'SLUS_123.45').stat().st_size == rec.size == len(files['SLUS_123.45'])
+    assert not (dest / 'SYSTEM.CNF').exists()
+
+
 @check('the wrong disc is fatal, says both serials, and only --any-serial gets past it')
 def _():
     c = use_cfg(FakeCfg(WORK / 'wrongdisc', serial='SLUS-54321'))
