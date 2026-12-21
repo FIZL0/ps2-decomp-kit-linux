@@ -479,7 +479,7 @@ def sweep_displays() -> list[str]:
     B1 (2026-12-21): displays of killed runs piled up (weston, Xwayland and chromium's crashpad handlers on that
     DISPLAY, twelve on one machine over 4-12 days). The owner is the pid in the socket name, and it started weston
     and Xwayland itself, so a display is stale once neither server's parent is that pid any more (a reused pid
-    does not keep it alive)."""
+    does not keep it alive). So a `PrivateDisplay(name=...)` must not take the `kit-display-` prefix itself."""
     if not LINUX:
         return []
     procs = _my_procs()
@@ -498,9 +498,15 @@ def sweep_displays() -> list[str]:
     # Clients left on a private X display whose servers are already gone (crashpad handlers outlive their X
     # connection): a DISPLAY in the kit's range with no live server holding its lock file.
     served = {d for d in xdisp.values() if d}
+    parent = {pid: ppid for pid, ppid, _, _ in procs}
+    mine, p = set(), os.getpid()   # this process and its ancestors are never ended, whatever their DISPLAY
+    while p and p not in mine:
+        mine.add(p)
+        p = parent.get(p, 0)
+    ending -= mine
     for pid, _, _, env in procs:
         d = env.get('DISPLAY', '')
-        if pid != os.getpid() and d[:1] == ':' and d[1:].isdigit() and int(d[1:]) >= DISPLAY_FIRST \
+        if pid not in mine and d[:1] == ':' and d[1:].isdigit() and int(d[1:]) >= DISPLAY_FIRST \
                 and d not in served and not _x_served(int(d[1:])):
             ending.add(pid)
             if d not in stale:
@@ -570,7 +576,7 @@ class PrivateDisplay:
         sweep_displays()   # what killed runs left behind, before this one adds its own
         die = _die_with_owner()
         w, h = self.size.split('x')
-        bare ={k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET')}
+        bare = {k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET')}
         logf = open(self.log, 'wb')
         # --idle-time=0: an idle headless output stops repainting, and then no window's frame ever comes back
         self.procs.append(subprocess.Popen(
