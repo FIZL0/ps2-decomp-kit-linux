@@ -265,7 +265,7 @@ class Disc:
         * `media`   video, audio or images by extension; never scanned.
         * `data`    anything else.
         A guess, and the listing says so in its footer. `code` is the opcode heuristic of `./kit elf --scan`
-        (at least 8 KB, mostly valid MIPS opcodes, `jal`s into the file's own range), not a size test.
+        (at least 8 KB, over 90% valid MIPS opcodes, stack prologues over 0.3 per KB, `jal`s), not a size test.
         """
         ext = os.path.splitext(e.path)[1].upper()
         head = b''.join(self._stream(e.lba, min(e.size, SCAN_BYTES)))
@@ -278,7 +278,9 @@ class Disc:
             return 'archive'
         if e.size >= 0x2000:
             cand = ELF.scan_blob(e.path, head, e.size)
-            if cand.valid > 0.6 and cand.jals > 8:
+            # Tuned on two real discs: compressed or packed data still passes ~84% of opcodes (most of the
+            # 6-bit space is valid MIPS) and has no stack prologues (<=0.03/KB); real code is >=95% and >=1.2/KB.
+            if cand.valid > 0.9 and cand.prologues > 0.3 and cand.jals > 8:
                 return 'code'
         return 'data'
 
