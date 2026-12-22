@@ -24,7 +24,7 @@ which resolve relative paths against the repository — and the Rust crates — 
 `$KIT_ROOT` — cannot disagree about where anything is.)
 
 > In a hurry, or checking a fresh clone still works? `./kit demo --check` does every step on this page and
-> prints one pass/fail line each, in about half a second. Come back for the reasoning.
+> prints one pass/fail line each, in a second or two once the Rust crates are built. Come back for the reasoning.
 
 ---
 
@@ -68,12 +68,17 @@ Everything below assumes that is set. `unset KIT_ROOT` at the end puts you back 
 ```console
 $ ./kit extract --list
 demo.iso  (2048-byte sectors)  volume 'KITDEMO'  SLUS-90001  boot SLUS_900.01  ver 1.00
-3 files, 9 KB
-     LBA        bytes  path
-      24        8704  DEMO/OVERLAY.BIN
-      23         924  SLUS_900.01
-      22          57  SYSTEM.CNF
+3 files, 9 KB  (1 elf, 1 code, 1 data)
+     LBA        bytes  kind     path
+      24        8704  code     DEMO/OVERLAY.BIN
+      23         924  elf      SLUS_900.01
+      22          57  data     SYSTEM.CNF
+kinds are guesses from the first 256 KB: elf = ELF magic; code = MIPS opcodes + stack prologues + self-calls (an overlay);
+archive = known magic or an offset table; media = by extension; data = the rest
 ```
+
+The `kind` column is a first guess at what each file is: `code` marks the overlay that section 2 goes
+looking for.
 
 The serial is not decoration. `SYSTEM.CNF` names the file the console boots (`BOOT2 =
 cdrom0:\SLUS_900.01;1`), and that filename *is* the disc's serial. Every address you write down for the
@@ -179,14 +184,14 @@ $ ./kit dis @blend_weights --len 0x40 -p boot
 001000a8  1d20fffa  bgtz	$9, -20    ; -> 0x100094
 001000ac  00000000  nop
 001000b0  46062018  adda.s    $f4, $f6
-001000b4  460c601c  madd.s	$f0, $f12, $f12
+001000b4  460c601c  madd.s    $f0, $f12, $f12
 001000b8  03e00008  jr	$ra
 001000bc  00000000  nop
 ```
 
-`adda.s` is spaced differently from the lines around it, which is not a typo: `llvm-mc` does not know
-that instruction, so the kit decodes it — along with the rest of the R5900's extras (`madd.s`'s siblings,
-`lq`/`sq`, the MMI set, the VU0 macro ops) — itself. This matters more than cosmetics: a general MIPS
+`adda.s` and `madd.s` are spaced differently from the lines around them, which is not a typo: `llvm-mc`
+does not know those instructions, so the kit decodes them — along with the rest of the R5900's extras
+(their siblings, `lq`/`sq`, the MMI set, the VU0 macro ops) — itself. This matters more than cosmetics: a general MIPS
 disassembler silently *drops* words it cannot decode, which is how a port ends up missing exactly the
 arithmetic that made the original unusual. `./kit dis` prints every word, one line each, always.
 

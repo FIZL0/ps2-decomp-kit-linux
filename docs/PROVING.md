@@ -7,7 +7,7 @@ a decompiler's output into an editor is that everything here exists to answer on
 
 > **Want to see one all the way through first?** [docs/EXAMPLE.md](EXAMPLE.md) does the oracle method end
 > to end — find the function, read it, port it, prove it bit-exact over ten thousand inputs, then break
-> the port on purpose and watch the proof catch it two bits in. It runs against a synthetic program the
+> the port on purpose and watch the proof catch it two ulps out. It runs against a synthetic program the
 > kit generates (`./kit demo`), so it needs no disc and no emulator.
 
 There are four ways. They cost very different amounts, and picking the wrong one is the most common way
