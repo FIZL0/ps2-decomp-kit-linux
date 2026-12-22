@@ -7,9 +7,10 @@
 //!
 //! What the runs showed, and what the tests below hold PCSX2 to:
 //!
-//! - Results: the interpreter gives ps2-float's result vector, Q and clip flags bit for bit in every
-//!   test. The recompiler does too, except where an operand lane has exponent 255 (NaN/Inf bit
-//!   patterns): it does not clamp those, and passes them through.
+//! - Results: the interpreter gives ps2-float's result vector and clip flags bit for bit in every
+//!   test, and its Q too except vrsqrt by a zero divisor (below). The recompiler does as well, except
+//!   where an operand has exponent 255 (NaN/Inf bit patterns), which it does not clamp. Those tests
+//!   are skipped whole in rec, for any lane of vf1..vf3, read or not, so about 10% of rec's tests.
 //! - vmax, vmini, vabs, vmr32 and the clip flags match in both runs in every test.
 //! - **PCSX2 never sets O or U** (MAC bits 8-15, status O, U, OS, US) in either run, where ps2-float
 //!   does. The host FPU flushes underflow to 0 and clamps overflow to the largest float, and PCSX2
@@ -21,7 +22,8 @@
 //!   - interp, vopmula + vopmsub.xyz: the unwritten w lane gets Z in MAC (and Z, ZS in status).
 //!   - rec, vopmula + vopmsub: the sticky status bits of vopmula are lost (the recompiler drops the
 //!     flags of an op whose flags the next op overwrites).
-//!   - interp, vsqrt of -0: no I flag (rec sets it, like ps2-float).
+//!   - interp, vsqrt of -0 (or a negative denormal, which reads as -0): no I flag (rec sets it, like
+//!     ps2-float).
 //!   - vrsqrt by a zero divisor: rec sets D but not I when the numerator is not zero; interp sets D,
 //!     and I too only for 0/0, and its Q takes the sign of numerator xor divisor (±0 for 0/0, else
 //!     ±max), where ps2-float gives I for 0/0 and ±max with the numerator's sign.
@@ -181,7 +183,8 @@ enum Run {
     Interp,
 }
 
-/// Which PCSX2 quirk changed what is expected of a test (counted so none is dead).
+/// Which PCSX2 quirk's condition held for a test (counted, so a quirk whose condition never holds
+/// fails the test; the count is of tests it applied to, not of tests whose expected value it changed).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Quirk {
     RecE255,
