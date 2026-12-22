@@ -77,9 +77,6 @@ kinds are guesses from the first 256 KB: elf = ELF magic; code = MIPS opcodes + 
 archive = known magic or an offset table; media = by extension; data = the rest
 ```
 
-The `kind` column is a first guess at what each file is: `code` marks the overlay that section 2 goes
-looking for.
-
 The serial is not decoration. `SYSTEM.CNF` names the file the console boots (`BOOT2 =
 cdrom0:\SLUS_900.01;1`), and that filename *is* the disc's serial. Every address you write down for the
 rest of the project is only true for one build of one region, so the kit checks the disc against

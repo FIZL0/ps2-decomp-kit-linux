@@ -42,8 +42,11 @@ PROVING.md:
 `./kit extract`'s first line starts with \r plus spaces (clearing the progress line). A terminal shows it as
 quoted.
 
+- Section 7 (after the spec review asked): pasted the host-`f32` port into src/demo.rs, ran `cargo clippy
+  -p game-sim` and `cargo test -p game-sim --test demo`, then restored the file. Both outputs match the
+  doc, apart from the trims it already declares (the second error, the unused-import warning, the test
+  lines around the panic).
+
 ## Not verified
 
-- Section 7's broken-port clippy and test-failure output was not re-run. It needs src/demo.rs edited by hand.
-  Only the cited line numbers were checked against the source, by counting.
 - `./kit demo` (section 0): the quoted output matches its first lines. The rest is described, not quoted.
