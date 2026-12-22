@@ -9,4 +9,8 @@
 #
 # This file is research, not product: addresses live here and in journal entries, never in the port.
 #
+# VU0 flags need no address: the oracle's MAC/status flags were checked against PCSX2 (no disc) by
+# research/pcsx2_flags.py and crates/kit-oracle/tests/pcsx2_flags.rs. PCSX2 never sets O or U, so those two
+# rest on the hardware docs alone.
+#
 # walk_ramp            gameplay  0x001000a0 speed ramp: (speed, stick) -> speed, args in f12/f13
