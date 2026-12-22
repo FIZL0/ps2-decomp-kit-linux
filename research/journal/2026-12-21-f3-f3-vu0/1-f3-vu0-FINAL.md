@@ -43,8 +43,8 @@ Not proved against a real game or a capture.
 
 - No game here. The op list is not this game's. It is a sample from another game, plus the brief's list. Once a game is set up (kit.toml and disc), redo the op counts on its disassembly.
 - Not checked against hardware or a PCSX2 run, only against PCSX2's source. No capture of flag values exists. The oracle (O2) is the place to check them.
-- O and U flags follow the PCSX2 interpreter and hardware rule: O when the exact result reaches 2^128, U when a nonzero exact result is below 2^-126 and flushes. PCSX2's default recompiler (microVU) leaves O and U clear except in a per-game hack, so a PCSX2 capture would show 0 there. Documented in the module.
-- At the edges, the PCSX2 interpreter decides O and U from a round-to-nearest host result, while this model uses the exact result under chop. They can differ for results within half an ulp of 2^128 or 2^-126.
+- O and U flags follow the hardware rule from the docs: O when the exact result reaches 2^128, U when a nonzero exact result is below 2^-126 and flushes. **Correction (R7, from T2's PCSX2 2.9 runs): PCSX2 never sets O or U, in the recompiler or in the interpreter.** The earlier text here said the interpreter sets them; that was wrong. A PCSX2 capture shows 0 for them. Documented in the module.
+- At the edges, a model that decided O and U from a round-to-nearest host result would differ from this one (exact result under chop) within half an ulp of 2^128 or 2^-126. Moot for PCSX2, which never sets them (R7).
 - vmadd and vmsub flags: the final add's flags, plus O if the product overflowed (the interpreter's behaviour, since an infinite product stays infinite). Hardware behaviour of an overflowed product feeding the add is unverified.
 - ps2-oracle's own VU0 interpreter (src/vu0.rs) does vmax and vmini through fpu::max on clamped and flushed operands. That differs from PCSX2 for denormal and exponent-255 patterns, and it keeps its own flag logic. It was not switched to the new ps2-float ops. It is in another repo and is filed as a follow-up (C6).
 - Pipeline timing (when flags and Q become visible) is not modelled in ps2-float, as before.
