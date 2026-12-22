@@ -17,8 +17,9 @@ What the ELF does, once per (case, op):
         isw.x vi1, 8(vi0) ; isw.x vi2, 9(vi0) ; sq.xyzw vf5, 10(vi0)
   * waits for VU0 to stop (VPU-STAT bit 0) and copies MAC, status and vf5 out of VU0 data memory to RAM.
 
-Run twice, once with PCSX2's VU0 interpreter and once with its recompiler (microVU), because they differ on
-O and U (see ps2-float's vu::flags docs). Usage:
+Run twice, once with PCSX2's VU0 interpreter and once with its recompiler (microVU). ps2-float's vu::flags
+docs expected them to differ on O and U; in the capture neither sets O or U (chop rounding and flush-to-zero),
+and they differ only on inputs with exponent 255, which the recompiler does not clamp. Usage:
 
     python3 -I research/pcsx2_flags.py <work dir>      # writes the fixture beside the Rust test
 

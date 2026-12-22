@@ -99,11 +99,15 @@ fn oracle(micro: &[(String, u32, Vec<u32>)], r: &Run) -> (u32, u32, [u32; 4]) {
     (word(0x80), word(0x90), [word(0xa0), word(0xa4), word(0xa8), word(0xac)])
 }
 
-/// The lanes whose `Z` PCSX2 cannot speak for: in `vmadd`/`vmsub`, the lanes the oracle overflowed. A product
-/// can overflow while the sum is zero; an overflow clears `Z`, and PCSX2, with no overflow, calls that lane
-/// zero. (In `vadd`/`vsub`/`vmul` an overflowed result is `±max`, never zero, so `Z` is compared there.)
+/// The lanes whose `Z` PCSX2 cannot speak for: in `vmadd`/`vmsub`, the lanes the oracle overflowed *and*
+/// whose result is zero. A product can overflow while the sum is zero; an overflow clears `Z`, and PCSX2, with
+/// no overflow, calls that lane zero. (Everywhere else an overflowed result is `±max`, not zero, so `Z` is 0
+/// in both and is compared.) The mask is in MAC order: `x` is bit 3, `w` bit 0.
 fn z_unknown(op: &str, o: (u32, u32, [u32; 4])) -> u32 {
-    if matches!(op, "madd" | "msub") { o.0 >> 12 & 0xf } else { 0 }
+    if !matches!(op, "madd" | "msub") {
+        return 0;
+    }
+    (0..4).filter(|&k| o.0 >> (15 - k) & 1 != 0 && o.2[k] & 0x7fff_ffff == 0).map(|k| 8 >> k).sum()
 }
 
 /// The (mac, status) bits PCSX2 can speak for: everything but `O` and `U`, and the [`z_unknown`] lanes' `Z`.
